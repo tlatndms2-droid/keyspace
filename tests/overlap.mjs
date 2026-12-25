@@ -59,9 +59,9 @@ try {
 
   // 3. 사용자가 겪은 그대로: 여는 단추 둘에 Ctrl+W
   await ask(ribbon('명령어 팔레트')); await c.key('w', 2); ok('옵시디언의 탭 닫기와 겹침', [await warn(), await okText()], [[['over', '현재 탭 닫기']], '확정']); await c.shot(`${S}/obsidian.png`); await enter();
-  await ask(ribbon('새 베이스')); await c.key('w', 2); ok('리본 단추끼리 겹침', [(await warn())[0], await okText()], [['same', '단추: 명령어 팔레트 열기'], '옮겨서 확정']); await c.shot(`${S}/same.png`);
-  await esc(); ok('취소하면 먼저 것이 남는다', await rules(), ['any button:명령어 팔레트 열기 Ctrl W']);
-  await ask(ribbon('새 베이스')); await c.key('w', 2); await mouse(okButton); await skip(); ok('옮기면 하나만 남는다', await rules(), ['any button:새 베이스 생성하기 Ctrl W']);
+  await ask(ribbon('새 베이스')); await c.key('w', 2); ok('리본 단추끼리 겹침', [(await warn())[0], await okText()], [['same', '명령어 팔레트: 명령어 팔레트 열기'], '옮겨서 확정']); await c.shot(`${S}/same.png`);
+  await esc(); ok('취소하면 먼저 것이 남는다', await rules(), ['any command-palette:open Ctrl W']);
+  await ask(ribbon('새 베이스')); await c.key('w', 2); await mouse(okButton); await skip(); ok('옮기면 하나만 남는다', await rules(), ['any bases:new-file Ctrl W']);
   await mouse(ribbon('명령어 팔레트'), 'right'); ok('빠진 단추는 다시 지정으로', await menu(), ['단축키 지정…']); await esc();
 
   // 4. 리본 단추 전부를 차례로 같은 키에: 매번 알리고 하나만 남는다
@@ -76,9 +76,9 @@ try {
   await choose('any'); ok('공간을 넓히면 안내가 바뀐다', [(await warn()).map((x) => x[0]), await okText()], [['under'], '확정']); await c.shot(`${S}/under.png`);
   await choose('card'); ok('좁히면 또 바뀐다', (await warn()).map((x) => x[0]), ['apart']); await choose('pdf'); ok('관계없는 공간이면 사라진다', await warn(), []); await esc();
   await c.key('c', 0); await ask(ribbon('명령어 팔레트')); await c.key('c', 2); ok('복사 같은 기본 키', await warn(), [['over', '복사']]); await c.key('k', CA); ok('다시 누르면 안내도 바뀐다', await warn(), []); await enter();
-  await ask(ribbon('새 베이스')); await c.key('l', CA); await enter(); await ask(ribbon('새 베이스'), '단축키 바꾸기'); ok('바꾸기에서 자기 키는 겹침이 아니다', await warn(), []); await c.key('k', CA); ok('바꾸기에서 겹침', (await warn())[0], ['same', '단추: 명령어 팔레트 열기']); await enter();
-  ok('바꾸면 옮겨진다', (await rules()).filter((x) => x.startsWith('any')), ['any button:새 베이스 생성하기 Alt,Ctrl K']);
-  await c.run(`app.commands.executeCommandById('command-palette:open')`); await sleep(300); await mouse(`document.querySelector('.prompt .suggestion-item')`, 'right'); await mouse(item('단축키 지정')); await choose('any'); await c.key('k', CA); ok('팔레트의 명령과 단추의 겹침', (await warn())[0], ['same', '단추: 새 베이스 생성하기']); await esc();
+  await ask(ribbon('새 베이스')); await c.key('l', CA); await enter(); await ask(ribbon('새 베이스'), '단축키 바꾸기'); ok('바꾸기에서 자기 키는 겹침이 아니다', await warn(), []); await c.key('k', CA); ok('바꾸기에서 겹침', (await warn())[0], ['same', '명령어 팔레트: 명령어 팔레트 열기']); await enter();
+  ok('바꾸면 옮겨진다', (await rules()).filter((x) => x.startsWith('any')), ['any bases:new-file Alt,Ctrl K']);
+  await c.run(`app.commands.executeCommandById('command-palette:open')`); await sleep(300); await mouse(`document.querySelector('.prompt .suggestion-item')`, 'right'); await mouse(item('단축키 지정')); await choose('any'); await c.key('k', CA); ok('팔레트의 명령과 단추의 겹침', (await warn())[0], ['same', '베이스: 새 베이스 생성하기']); await esc();
 
   // 6. 설정 화면의 모든 길: ⊕, 키 바꾸기, 다시 켜기, 옵시디언 단축키 바꾸기
   await reset(); await c.run(`(()=>{for(const [command,key] of [['app:go-back','J'],['app:go-forward','M']])P().assign({space:'pdf',command,key:{mods:'Alt,Ctrl',key}});
@@ -104,17 +104,17 @@ try {
   await ask(`document.querySelector('.nav-buttons-container .clickable-icon[aria-label="새 폴더"]')`); await c.key('f', 2); ok('공간을 정하면 겹침이 아니라 옅은 안내만', [await warn(), await okText(), await c.run(`document.querySelector('.keyspace-overlaps').textContent`)], [[['apart', '현재 파일 내 검색']], '확정', '다른 공간에서는 Ctrl + F 키가 그대로 ‘현재 파일 내 검색’입니다.']); await c.shot(`${S}/apart.png`); await mouse(okButton);
   ok('이어서 묻지도 않는다', [await asked(), await rules()], [null, ['file-explorer button:새 폴더 Ctrl F']]);
   await reset(); await ask(ribbon('명령어 팔레트')); await c.key('f', 2); ok('어디서나에 넣으면 경고한다', await warn(), [['over', '현재 파일 내 검색']]); await mouse(okButton); ok('그때는 이어서 묻는다', await asked(), ['현재 파일 내 검색', 'any', '키를 누르세요…']); await c.shot(`${S}/next.png`);
-  await c.key('g', CA); await press(); ok('새 키가 들어가고 끝난다', [await rules(), await asked()], [['any button:명령어 팔레트 열기 Ctrl F', 'any editor:open-search Alt,Ctrl G'], null]);
+  await c.key('g', CA); await press(); ok('새 키가 들어가고 끝난다', [await rules(), await asked()], [['any command-palette:open Ctrl F', 'any editor:open-search Alt,Ctrl G'], null]);
   ok('노트 전용 편집 명령은 노트에 넣을 때 경고한다', await c.run(`['note','edit','read','canvas','file-explorer'].map(space=>P().overlaps({space,command:'t',key:{mods:'Ctrl',key:'B'}}).map(o=>o.kind).join())`), ['over', 'over', 'apart', 'apart', 'apart']);
   ok('파일 목록의 F2', await c.run(`P().overlaps({space:'file-explorer',command:'menu:이름 변경',key:{mods:'',key:'F2'}}).map(o=>o.kind)`), ['apart']);
   await reset(); await ask(ribbon('명령어 팔레트')); await c.key('k', CA); await press(); ok('겹치지 않으면 이어서 뜨지 않는다', await asked(), null);
-  await ask(ribbon('새 베이스')); await c.key('k', CA); await press(); ok('단추끼리 교체', await asked(), ['단추: 명령어 팔레트 열기', 'any', '키를 누르세요…']);
+  await ask(ribbon('새 베이스')); await c.key('k', CA); await press(); ok('단추끼리 교체', await asked(), ['명령어 팔레트: 명령어 팔레트 열기', 'any', '키를 누르세요…']);
   await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, autoRepeat: true }); await sleep(60); ok('누르고 있던 Enter는 새 키가 되지 않는다', await chip(), '키를 누르세요…');
   await c.key('w', 2); await press(); ok('그 창에서 또 교체하면 또 이어진다', await asked(), ['현재 탭 닫기', 'any', '키를 누르세요…']); await esc();
-  ok('건너뛰면 끝난다', [await rules(), await asked()], [['any button:새 베이스 생성하기 Alt,Ctrl K', 'any button:명령어 팔레트 열기 Ctrl W'], null]);
+  ok('건너뛰면 끝난다', [await rules(), await asked()], [['any bases:new-file Alt,Ctrl K', 'any command-palette:open Ctrl W'], null]);
   await mouse(`l2.view.containerEl.querySelector('.canvas-wrapper')`); await c.key('w', 2); await sleep(250); ok('옮긴 단추가 새 키로 눌린다', await c.run(`document.querySelector('.prompt input')?.placeholder.includes('명령')`), true); await esc();
   await ask(ribbon('명령어 팔레트'), '단축키 바꾸기'); await press(); ok('바꾸지 않고 확정하면 묻지 않는다', await asked(), null);
-  await ask(ribbon('새 베이스'), '단축키 바꾸기'); await c.key('w', 2); await press(); ok('이미 가려져 있던 것은 묻지 않는다', (await asked())[0], '단추: 명령어 팔레트 열기'); await esc(); ok('하나만 묻는다', await asked(), null);
+  await ask(ribbon('새 베이스'), '단축키 바꾸기'); await c.key('w', 2); await press(); ok('이미 가려져 있던 것은 묻지 않는다', (await asked())[0], '명령어 팔레트: 명령어 팔레트 열기'); await esc(); ok('하나만 묻는다', await asked(), null);
   await reset(); await ask(ribbon('명령어 팔레트')); await c.key('c', 2); await press(); ok('복사 같은 기본 키는 이어서 묻지 않는다', await asked(), null);
   await reset(); await c.run(`(()=>{const p=P(),key={mods:'Alt,Ctrl',key:'J'};p.assign({space:'any',command:'app:reload',key});p.assign({space:'canvas',command:'app:go-back',key});B.show();T.space='card';T.draw()})()`);
   await add('app:go-forward', 'j', CA); ok('설정 ⊕: 더 넓은 공간과 같은 키는 바로 들어간다', [await c.run(`!!document.querySelector('.modal')`), (await rules()).length], [false, 3]);

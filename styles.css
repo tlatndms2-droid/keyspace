@@ -35,3 +35,7 @@
 .mod-same > .keyspace-overlap-icon { color: var(--color-red); }
 .mod-under > .keyspace-overlap-icon { color: var(--color-blue); }
 .keyspace-aim { margin-bottom: var(--size-4-1); }
+.keyspace-own-key { background-color: hsla(var(--interactive-accent-hsl), 0.18); padding-inline-end: var(--size-4-2); }
+.keyspace-taken-key { text-decoration: line-through; color: var(--text-faint); }
+.keyspace-menu-key { margin-inline-start: auto; padding-inline-start: var(--size-4-4); color: var(--text-faint); font-size: var(--font-ui-smaller); }
+.keyspace-tooltip-key { opacity: 0.7; }
