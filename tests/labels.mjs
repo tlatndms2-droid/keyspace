@@ -58,6 +58,9 @@ try {
   await mouse(ribbon('새 캔버스'), 'right'); ok('리본의 같은 단추도 이미 지정된 것으로 나온다', await menu(), ['단축키 바꾸기… (Ctrl + Alt + M)', '단축키 지우기']); await esc();
   await reset(); await c.run(`P().settings.base['file-explorer:new-file|Ctrl+N']={on:false};P().save()`); ok('꺼 둔 키도 사라진다', (await pills())['새 노트'], ''); await reset();
 
+  await c.run(`(()=>{P().settings.rules.push({space:'any',command:'bases:new-file',key:{mods:'Ctrl',key:'W'},on:true},{space:'any',command:'button:새 베이스',key:{mods:'Ctrl,Shift',key:'B'},on:true,button:{label:'새 베이스',tag:'div',classes:['text-icon-button','mod-pill','empty-state-action'],data:[]}});P().save()})()`);
+  ok('새 탭 단추로 저장한 예전 설정도 이어지고 키가 둘 다 보인다', [await last(), (await pills())['새 베이스']], [['any', 'bases:new-file', 'Ctrl,Shift', 'B'], 'Ctrl + W, Ctrl + Shift + B']); await c.shot(`${S}/two.png`); await reset();
+
   // 명령 팔레트
   await add('any', 'bases:new-file', 'Ctrl', 'W'); await add('canvas', 'bases:new-file', 'Alt,Ctrl', 'B');
   ok('명령 팔레트에 키와 공간이 보인다', await palette('새 베이스 생성'), ['Ctrl + W', 'Ctrl + Alt + B (캔버스)']); await c.shot(`${S}/palette.png`); await esc();

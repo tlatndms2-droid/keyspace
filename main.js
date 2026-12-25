@@ -258,7 +258,7 @@ module.exports = class Keyspace extends Plugin {
       this.registerEvent(this.app.workspace.on('window-open', (_, win) => this.spaces.watch(win.document)));
       this.attached = (this.router = new KeyRouter(this)).attach();
       if (this.attached) {
-        this.joinButtons();
+        this.joinButtons('side-dock-ribbon-action', (label) => this.ribbonCommand(label));
         (this.labels = new KeyLabels(this)).attach();
         (this.rightClick = new RightClick(this)).attach();
       }
@@ -359,11 +359,11 @@ module.exports = class Keyspace extends Plugin {
   }
 
   /** 예전에 단추로 지정한 것 가운데 같은 일을 하는 명령이 있으면 명령으로 바꿔 적는다. */
-  joinButtons() {
+  joinButtons(kind, commandOf) {
     const { rules } = this.settings;
     let changed = false;
     for (const rule of [...rules]) {
-      const command = rule.button?.classes?.includes('side-dock-ribbon-action') && this.ribbonCommand(rule.button.label);
+      const command = rule.button?.classes?.includes(kind) && commandOf(rule.button.label);
       if (!command) continue;
       changed = true;
       if (rules.some((x) => x !== rule && x.space === rule.space && x.command === command && sameKey(x.key, rule.key))) rules.remove(rule);
@@ -408,8 +408,8 @@ class KeyLabels {
     this.patch(app.hotkeyManager, 'printHotkeyForCommand', (original) => (id) => {
       this.asked?.push(id);
       return this.guard(() => {
-        const key = this.mainKey(id);
-        return key === undefined ? original(id) : key ? keyText(key, ' + ') : '';
+        const mine = plugin.ownKeys(id).filter((x) => x.space === 'any'), key = this.mainKey(id);
+        return mine.length ? mine.map((x) => keyText(x.key, ' + ')).join(', ') : key === undefined ? original(id) : key ? keyText(key, ' + ') : '';
       }, () => original(id));
     });
     // 앱 메뉴 막대. 여기 적힌 키는 보여 주기만 하고 눌러도 메뉴가 받지 않는다.
@@ -478,6 +478,7 @@ class KeyLabels {
           const pills = [...this.actionListEl.querySelectorAll('.empty-state-action')];
           if (pills.length === self.asked.length) pills.forEach((el, i) => self.pills.set(el, self.asked[i]));
           self.asked = null;
+          self.guard(() => self.plugin.joinButtons('empty-state-action', (label) => self.pills.get(pills.find((el) => describeButton(el)?.label === label))));
         }
       });
       if (added) this.refresh();
