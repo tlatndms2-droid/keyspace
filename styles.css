@@ -22,3 +22,4 @@
 .keyspace .ks-off { color: var(--text-faint); text-decoration: line-through; }
 .keyspace .input-right-decorator.setting-hotkey { padding: 2px var(--size-4-2); }
 .keyspace .ks-section { padding: var(--size-4-3) var(--setting-items-padding-x) var(--size-4-1); color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); }
+.keyspace-wait { padding-inline-end: var(--size-4-2); align-self: center; }

@@ -80,6 +80,33 @@ class SpaceFinder {
   }
 }
 
+// ---------- 화면의 단추 ----------
+// 명령이 아닌 단추에도 키를 줄 수 있도록 단추의 생김새를 적어 두고, 키를 누르면 찾아서 대신 누른다.
+const BUTTONS = 'button, .clickable-icon, .canvas-control-item, [role="button"]';
+const NOT_BUTTONS = '.modal, .menu, .prompt, .popover, .workspace-tab-header, .notice';
+const STATE_CLASS = /^(is-|has-|mod-active$|on$|active$|selected$|tappable$)/;
+
+function describeButton(el) {
+  const label = (el.getAttribute('aria-label') || el.title || el.textContent).trim().slice(0, 60);
+  const classes = [...el.classList].filter((c) => !STATE_CLASS.test(c));
+  const data = [...el.attributes].filter((a) => a.name.startsWith('data-') && !/^data-(tooltip|state)/.test(a.name) && a.value).map((a) => [a.name, a.value]);
+  return label ? { label, tag: el.tagName.toLowerCase(), classes, data } : null;
+}
+
+/** 확실히 그 단추일 때만 돌려준다. 이름이 바뀌는 단추는 data 값이나 유일한 생김새로 알아본다. */
+function findButton(button, roots) {
+  const kind = button.tag + button.classes.map((c) => `.${CSS.escape(c)}`).join('');
+  for (const { root, skip } of roots) {
+    const same = [...root.querySelectorAll(kind)].filter((el) => !(skip && el.closest(skip)) && el.isShown());
+    const byData = button.data.length ? same.filter((el) => button.data.every(([k, v]) => el.getAttribute(k) === v)) : [];
+    if (byData.length === 1) return byData[0];
+    const byLabel = same.filter((el) => describeButton(el)?.label === button.label);
+    if (byLabel.length === 1) return byLabel[0];
+    if (same.length === 1) return same[0];
+  }
+  return null;
+}
+
 // ---------- 키 처리 ----------
 class KeyRouter {
   constructor(plugin) {
@@ -135,11 +162,19 @@ class KeyRouter {
     for (const space of chain) {
       for (const rule of rules) {
         if (rule.space !== space || (typing && isPlain(rule.key))) continue;
-        const cmd = this.app.commands.commands[rule.command];
+        const cmd = rule.button ? this.buttonCommand(rule.button, leaf) : this.app.commands.commands[rule.command];
         if (cmd && this.tryCommand(cmd, space === 'any' ? null : leaf, e)) return true;
       }
     }
     return null;
+  }
+
+  /** 단추를 명령처럼 다룬다. 지금 화면에서 먼저 찾고, 없으면 리본처럼 화면 밖에 있는 단추를 찾는다. */
+  buttonCommand(button, leaf) {
+    const docs = new Set([leaf?.view.containerEl.ownerDocument || document, document]);
+    const roots = [...(leaf ? [{ root: leaf.view.containerEl }] : []), ...[...docs].map((doc) => ({ root: doc.body, skip: `.workspace-leaf-content, ${NOT_BUTTONS}` }))];
+    const usable = () => { const el = findButton(button, roots); return el && !el.disabled && !el.hasClass('is-disabled') ? el : null; };
+    return { id: button.label, checkCallback: (checking) => { const el = usable(); if (el && !checking) el.click(); return !!el; } };
   }
 
   /** 명령은 활성 화면에서 실행되므로 마우스가 있는 화면을 먼저 활성으로 바꾼다. 쓸 수 없으면 되돌린다. */
@@ -185,7 +220,8 @@ module.exports = class Keyspace extends Plugin {
       this.app.workspace.iterateAllLeaves((leaf) => this.spaces.watch(leaf.view.containerEl.ownerDocument));
       this.registerEvent(this.app.workspace.on('window-open', (_, win) => this.spaces.watch(win.document)));
       this.attached = new KeyRouter(this).attach();
-      if (!this.attached) new Notice('Keyspace가 이 옵시디언 버전에서 작동하지 않습니다. 원래 단축키는 그대로입니다.');
+      if (this.attached) new RightClick(this).attach();
+      else new Notice('Keyspace가 이 옵시디언 버전에서 작동하지 않습니다. 원래 단축키는 그대로입니다.');
     });
   }
 
@@ -203,8 +239,150 @@ module.exports = class Keyspace extends Plugin {
     return [...SPACES, ...this.settings.views.map((v) => ({ ...v, custom: true }))];
   }
 
+  commandName(id) {
+    if (id.startsWith('button:')) return `단추: ${id.slice(7)}`;
+    return this.app.commands.commands[id]?.name || `${id} (지금 없는 명령)`;
+  }
+
+  spaceName(id) { return id === 'obsidian' ? '옵시디언 단축키' : this.allSpaces().find((s) => s.id === id)?.name || id; }
+
+  isAllowed(space, key) {
+    if (!TYPING_SPACES.includes(space) || !isPlain(key)) return true;
+    new Notice('글을 쓰는 공간에는 Ctrl이나 Alt를 섞은 키와 F1~F12만 넣을 수 있습니다.');
+    return false;
+  }
+
+  /** 단축키를 넣는다. replace가 있으면 그 단축키를 고친다. 넣을 수 없는 키면 false */
+  assign({ space, command, key, button, replace }) {
+    if (!this.isAllowed(space, key)) return false;
+    const { rules } = this.settings;
+    const same = rules.find((r) => r !== replace && r.space === space && r.command === command && sameKey(r.key, key));
+    if (same) { same.on = true; if (replace) rules.remove(replace); }
+    else if (replace) Object.assign(replace, { space, key, on: true });
+    else {
+      const known = button || rules.find((r) => r.command === command && r.button)?.button;
+      rules.push({ space, command, key, on: true, ...(known && { button: known }) });
+    }
+    if (isPlain(key) && /delete|trash|remove|삭제|지우기/.test(command)) new Notice(`‘${this.commandName(command)}’에 글자 키를 지정했습니다. 글을 쓰지 않을 때 누르면 바로 실행되니 주의하세요.`, 8000);
+    this.save();
+    return true;
+  }
+
   save() { return this.saveData(this.settings); }
 };
+
+// ---------- 오른쪽 클릭으로 지정 ----------
+class AssignModal extends Modal {
+  constructor(plugin, target, replace) {
+    super(plugin.app);
+    this.plugin = plugin;
+    this.target = target;
+    this.replace = replace;
+    this.space = replace?.space || target.space.id;
+    this.setTitle(replace ? '단축키 바꾸기' : '단축키 지정');
+    this.scope.register(null, null, (e, ctx) => {
+      e.preventDefault();
+      if (!e.isComposing && e.keyCode !== 229) this.take({ mods: ctx.modifiers, key: ctx.vkey });
+      return false;
+    });
+  }
+
+  onOpen() {
+    const { plugin, target } = this, spaces = plugin.allSpaces();
+    if (!spaces.some((s) => s.id === target.space.id)) spaces.push(target.space);
+    new Setting(this.contentEl).setName(plugin.commandName(target.command)).setDesc('쓸 키를 누르세요. Esc를 누르면 취소합니다.')
+      .controlEl.createSpan({ cls: 'setting-hotkey mod-active keyspace-wait', text: '키를 누르세요…' });
+    new Setting(this.contentEl).setName('공간').addDropdown((d) => {
+      for (const s of spaces) d.addOption(s.id, (s.parent ? `${plugin.spaceName(s.parent)} › ` : '') + s.name);
+      d.setValue(this.space).onChange((v) => { this.space = v; d.selectEl.blur(); });
+    });
+    // 첫 입력칸에 포커스가 가면 목록이 키를 받으므로 비워 둔다
+    this.modalEl.win.setTimeout(() => this.modalEl.doc.activeElement?.blur(), 0);
+  }
+
+  take(key) {
+    const { plugin, target, space } = this;
+    const isNew = space === target.space.id && !plugin.allSpaces().some((s) => s.id === space);
+    const before = plugin.settings.rules.find((r) => r.on && r !== this.replace && r.space === space && r.command !== target.command && sameKey(r.key, key));
+    if (!plugin.assign({ space, command: target.command, key, button: target.button, replace: this.replace })) return;
+    if (isNew) { plugin.settings.views.push(target.space); plugin.save(); }
+    new Notice(`${plugin.spaceName(space)}: ${keyText(key, ' + ')} → ${plugin.commandName(target.command)}${before ? `\n같은 키를 쓰는 ‘${plugin.commandName(before.command)}’이(가) 먼저입니다.` : ''}`);
+    this.close();
+  }
+}
+
+class RightClick {
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; }
+
+  attach() {
+    const { plugin, app } = this;
+    const watched = new WeakSet();
+    const watch = (win) => {
+      if (watched.has(win)) return;
+      watched.add(win);
+      plugin.registerDomEvent(win, 'contextmenu', (e) => this.before(e), { capture: true });
+      plugin.registerDomEvent(win, 'contextmenu', (e) => this.after(e));
+      // 옵시디언의 리본 단추와 명령 팔레트는 오른쪽 클릭에도 실행되므로 그 둘만 막는다.
+      plugin.registerDomEvent(win, 'auxclick', (e) => {
+        if (!this.off && e.button === 2 && e.target.instanceOf(Element) && (e.target.closest('.side-dock-ribbon-action') || this.commandAt(e.target))) e.stopImmediatePropagation();
+      }, { capture: true });
+    };
+    watch(window);
+    app.workspace.iterateAllLeaves((leaf) => watch(leaf.view.containerEl.win));
+    plugin.registerEvent(app.workspace.on('window-open', (_, win) => watch(win)));
+
+    // 이미 오른쪽 클릭 메뉴가 있는 단추라면 그 메뉴 안에 넣는다.
+    const self = this, proto = Menu.prototype, original = proto.showAtPosition;
+    const patched = function (...args) {
+      try { if (self.target) self.fill(this, self.target); } catch (err) { console.error('Keyspace: 메뉴에 넣지 못했습니다', err); }
+      self.target = null;
+      return original.apply(this, args);
+    };
+    proto.showAtPosition = patched;
+    plugin.register(() => { this.off = true; this.target = null; if (proto.showAtPosition === patched) proto.showAtPosition = original; });
+  }
+
+  before(e) {
+    this.target = this.off || !e.target.instanceOf(Element) ? null : this.commandAt(e.target) || this.buttonAt(e.target);
+    if (this.target) e.view.setTimeout(() => { this.target = null; }, 0);
+  }
+
+  after(e) {
+    if (!this.target || e.defaultPrevented) return;
+    e.preventDefault();
+    new Menu().addItem((i) => i.setSection('keyspace').setTitle(this.plugin.commandName(this.target.command)).setIsLabel(true)).showAtMouseEvent(e);
+  }
+
+  /** 명령 팔레트의 한 줄 */
+  commandAt(el) {
+    const modal = this.app.internalPlugins?.plugins['command-palette']?.instance?.modal, row = el.closest('.suggestion-item');
+    if (!row || !modal?.modalEl?.contains(row)) return null;
+    const id = modal.chooser?.values?.[modal.chooser.suggestions.indexOf(row)]?.item?.id;
+    return id && this.app.commands.commands[id] ? { command: id, space: this.homeOf(this.app.workspace.activeLeaf), close: () => modal.close() } : null;
+  }
+
+  buttonAt(el) {
+    const found = el.closest(BUTTONS);
+    if (!found || found.closest(NOT_BUTTONS)) return null;
+    const button = describeButton(found);
+    return button && { command: `button:${button.label}`, button, space: this.homeOf(this.plugin.spaces.leafAt(found)) };
+  }
+
+  /** 단추나 명령이 속한 공간. 모르는 화면이면 새 공간으로 쓸 이름과 아이콘을 함께 준다. */
+  homeOf(leaf) {
+    const type = leaf?.view.getViewType(), id = type === 'markdown' ? 'note' : type;
+    if (!type || type === 'empty') return SPACES[0];
+    return this.plugin.allSpaces().find((s) => s.id === id) || { id, name: leaf.view.getDisplayText(), icon: leaf.view.getIcon() };
+  }
+
+  fill(menu, target) {
+    const { plugin } = this;
+    const rule = plugin.settings.rules.find((r) => r.command === target.command && r.space === target.space.id) || plugin.settings.rules.find((r) => r.command === target.command);
+    const ask = () => { target.close?.(); new AssignModal(plugin, target, rule).open(); };
+    menu.addItem((i) => i.setSection('keyspace').setTitle(rule ? `단축키 바꾸기… (${keyText(rule.key, ' + ')})` : '단축키 지정…').setIcon('command').onClick(ask));
+    if (rule) menu.addItem((i) => i.setSection('keyspace').setTitle('단축키 지우기').setIcon('x').onClick(() => { plugin.settings.rules.remove(rule); plugin.save(); }));
+  }
+}
 
 // ---------- 설정 화면 ----------
 // 옵시디언 단축키 화면과 같은 부품(setting-group, setting-hotkey 등)을 써서 테마까지 그대로 따른다.
@@ -302,7 +480,7 @@ class KeyspaceTab extends PluginSettingTab {
   }
 
   spaceHint(space) {
-    if (space.id === 'any') return '모든 공간에서 씁니다. 옵시디언 단축키도 여기서 끌 수 있습니다.';
+    if (space.id === 'any') return '모든 공간에서 씁니다. 옵시디언 단축키도 여기서 끌 수 있습니다. 화면의 단추나 명령 팔레트의 명령을 오른쪽 클릭해도 지정됩니다.';
     const parent = this.plugin.allSpaces().find((s) => s.id === space.parent);
     return `여기에 없는 키는 ${parent ? `${parent.name} 전체, ` : ''}어디서나, 옵시디언 단축키 순서로 찾습니다.`;
   }
@@ -396,8 +574,8 @@ class KeyspaceTab extends PluginSettingTab {
     ].filter((h) => h.command && h.key);
   }
 
-  commandName(id) { return this.app.commands.commands[id]?.name || `${id} (지금 없는 명령)`; }
-  spaceName(id) { return id === 'obsidian' ? '옵시디언 단축키' : this.plugin.allSpaces().find((s) => s.id === id)?.name || id; }
+  commandName(id) { return this.plugin.commandName(id); }
+  spaceName(id) { return this.plugin.spaceName(id); }
 
   drawList() {
     this.stopListening();
@@ -498,21 +676,12 @@ class KeyspaceTab extends PluginSettingTab {
   /** 옵시디언 단축키는 고칠 수 없으므로 끄고 새 키를 ‘어디서나’에 넣는다. */
   changeKey(h, key) {
     if (h.base) { if (this.addRule(h.command, key)) { this.turn(h, false); this.commit(); } return; }
-    if (this.isAllowed(h.rule.space, key)) { h.rule.key = key; this.commit(); }
-  }
-
-  isAllowed(space, key) {
-    if (!TYPING_SPACES.includes(space) || !isPlain(key)) return true;
-    new Notice('글을 쓰는 공간에는 Ctrl이나 Alt를 섞은 키와 F1~F12만 넣을 수 있습니다.');
-    return false;
+    if (this.plugin.assign({ space: h.rule.space, command: h.command, key, replace: h.rule })) this.draw();
   }
 
   addRule(command, key) {
-    if (!this.isAllowed(this.space, key)) return false;
-    const same = this.settings.rules.find((r) => r.space === this.space && r.command === command && sameKey(r.key, key));
-    if (same) same.on = true; else this.settings.rules.push({ space: this.space, command, key, on: true });
-    if (isPlain(key) && /delete|trash|remove/.test(command)) new Notice(`‘${this.commandName(command)}’에 글자 키를 지정했습니다. 글을 쓰지 않을 때 누르면 바로 실행되니 주의하세요.`, 8000);
-    this.commit();
+    if (!this.plugin.assign({ space: this.space, command, key })) return false;
+    this.draw();
     return true;
   }
 
