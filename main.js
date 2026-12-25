@@ -45,6 +45,8 @@ class SpaceFinder {
   constructor(plugin) {
     this.plugin = plugin;
     this.pointer = new WeakMap();
+    this.wroteAt = new WeakMap();
+    this.aimed = new WeakSet();
     this.watched = new WeakSet();
   }
 
@@ -52,8 +54,28 @@ class SpaceFinder {
   watch(doc) {
     if (this.watched.has(doc)) return;
     this.watched.add(doc);
-    this.plugin.registerDomEvent(doc, 'pointermove', (e) => this.pointer.set(doc, [e.clientX, e.clientY]), { capture: true, passive: true });
+    this.plugin.registerDomEvent(doc, 'pointermove', (e) => this.moved(doc, e.clientX, e.clientY), { capture: true, passive: true });
     this.plugin.registerDomEvent(doc.documentElement, 'pointerleave', () => this.pointer.delete(doc));
+    this.plugin.registerDomEvent(doc, 'focusin', () => this.wrote(doc), { capture: true, passive: true });
+  }
+
+  /** 손이 스친 정도는 마우스를 옮긴 것으로 세지 않는다. */
+  moved(doc, x, y) {
+    this.pointer.set(doc, [x, y]);
+    const from = this.wroteAt.get(doc);
+    if (!from || Math.hypot(x - from[0], y - from[1]) >= 8) this.aimed.add(doc);
+  }
+
+  /** 글을 쓰기 시작하거나 글자를 쳤다. 여기서 마우스를 옮겨야 마우스를 따른다. */
+  wrote(doc) {
+    this.wroteAt.set(doc, this.pointer.get(doc));
+    this.aimed.delete(doc);
+  }
+
+  /** 글을 쓰던 중에 마우스로 가리킨 화면 */
+  aimedLeaf(doc) {
+    const at = this.pointer.get(doc);
+    return at && this.aimed.has(doc) ? this.leafAt(doc.elementFromPoint(...at)) : null;
   }
 
   leafAt(el) {
@@ -66,16 +88,19 @@ class SpaceFinder {
   now(doc = activeDocument) {
     const active = this.plugin.app.workspace.activeLeaf;
     const typing = !!innerFocus(doc)?.closest(TYPING);
-    let leaf = active;
-    if (typing) leaf = this.leafAt(doc.activeElement) || active;
-    else if (this.plugin.settings.basis === 'hover' && this.pointer.has(doc)) leaf = this.leafAt(doc.elementFromPoint(...this.pointer.get(doc))) || active;
-    return { leaf, typing, chain: this.chain(leaf?.view, typing, doc) };
+    let leaf = active, writing = typing;
+    if (typing) {
+      const cursor = this.leafAt(doc.activeElement) || active;
+      leaf = (this.plugin.settings.basis === 'hover' && this.aimedLeaf(doc)) || cursor;
+      writing = leaf === cursor;
+    } else if (this.plugin.settings.basis === 'hover' && this.pointer.has(doc)) leaf = this.leafAt(doc.elementFromPoint(...this.pointer.get(doc))) || active;
+    return { leaf, typing, chain: this.chain(leaf?.view, writing, doc) };
   }
 
-  chain(view, typing, doc) {
+  chain(view, writing, doc) {
     const type = view?.getViewType();
     if (type === 'markdown') return [view.getMode() === 'preview' ? 'read' : 'edit', 'note', 'any'];
-    if (type === 'canvas') return typing && doc.activeElement.closest('.canvas-node') ? ['card', 'canvas', 'any'] : ['canvas', 'any'];
+    if (type === 'canvas') return writing && doc.activeElement.closest('.canvas-node') ? ['card', 'canvas', 'any'] : ['canvas', 'any'];
     return type ? [type, 'any'] : ['any'];
   }
 }
@@ -160,7 +185,9 @@ class KeyRouter {
 
   /** 실행했으면 true, 맡을 키가 아니면 null */
   runRules(e, ctx) {
-    if (e.isComposing || e.keyCode === 229) return null; // 한글 조합 중
+    const composing = e.isComposing || e.keyCode === 229;
+    if (composing || isPlain({ mods: ctx.modifiers, key: ctx.vkey || '' })) this.plugin.spaces.wrote(eventDocument(e));
+    if (composing) return null;
     const rules = this.plugin.settings.rules.filter((r) => r.on && r.command && matches(r.key, ctx));
     if (!rules.length) return null;
     const { leaf, typing, chain } = this.plugin.spaces.now(eventDocument(e));
@@ -635,7 +662,7 @@ class KeyspaceTab extends PluginSettingTab {
     if (!this.plugin.allSpaces().some((s) => s.id === this.space)) this.space = 'any';
 
     new SettingGroup(root)
-      .addSetting((s) => s.setName('공간 기준').setDesc('어느 공간의 단축키를 쓸지 정합니다. 글을 쓰는 중에는 항상 커서가 있는 곳을 따릅니다.')
+      .addSetting((s) => s.setName('공간 기준').setDesc('어느 공간의 단축키를 쓸지 정합니다. 글을 쓰는 중에는 커서가 있는 곳을 따르고, 마우스를 다른 공간으로 옮기면 그곳을 따릅니다.')
         .addDropdown((d) => d.addOption('hover', '마우스가 있는 곳').addOption('active', '마지막으로 누른 곳').setValue(this.settings.basis).onChange((v) => { this.settings.basis = v; this.plugin.save(); })))
       .addSetting((s) => s.setName('쓸 수 없는 명령 건너뛰기').setDesc('옵시디언 단축키끼리 겹치면 지금 쓸 수 있는 명령을 찾아 실행합니다.')
         .addToggle((t) => t.setValue(this.settings.skipUnavailable).onChange((v) => { this.settings.skipUnavailable = v; this.plugin.save(); })));

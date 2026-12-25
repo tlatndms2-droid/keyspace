@@ -50,7 +50,8 @@ try {
   ok('노트 위', await took('j', CA), ['editor']);
   await over(canvas); ok('마우스만 캔버스로', await took('j', CA), ['canvas']);
   await focus('l1'); await c.run('document.activeElement.blur()'); await over(files); ok('마우스만 파일 목록으로', await took('j', CA), ['files']);
-  await focus('l1'); await c.run('l1.view.editor.focus()'); await over(canvas); ok('글 쓰는 중이면 커서가 있는 곳', await took('j', CA), ['editor']);
+  await over(canvas); await focus('l1'); ok('글 쓰는 중이면 커서가 있는 곳', await took('j', CA), ['editor']);
+  await over(note); await over(canvas); ok('글 쓰는 중이라도 마우스를 옮기면 그곳', await took('j', CA), ['canvas']); await focus('l1');
   await rules([['canvas', 't:canvas', '^J'], ['edit', 't:editor', '^J']], { basis: 'active' });
   await c.run('document.activeElement.blur()'); ok('누른 곳 기준이면 마우스는 상관없다', await took('j', CA), ['editor']);
 

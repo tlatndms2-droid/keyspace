@@ -48,6 +48,8 @@ try {
   const reset = async () => { await c.run(`P().settings.rules.length=0`); await notices(); };
   const quiet = async () => (await notices()).filter((x) => x.startsWith('여기의')).length;
 
+  await c.run(`(async()=>{for(const f of app.vault.getMarkdownFiles())if(f.path.startsWith('무제'))await app.vault.delete(f)})()`); // 이전 시험이 만든 노트
+
   // 사용자가 겪은 그대로: 파일 목록의 이름 변경
   await mouse(file('c'), 'right'); await mouse(inMenu('이름 변경'), 'right'); ok('메뉴 항목을 오른쪽 클릭하면 단축키 메뉴가 나온다', [await menu(), await open()], [['단축키 지정…'], 1]); await c.shot(`${S}/item.png`);
   await mouse(item('단축키 지정')); ok('공간은 파일 목록', await c.run(`document.querySelector('.modal select').value`), 'file-explorer'); await c.shot(`${S}/assign.png`); await c.key('e', CA); await enter();
@@ -89,7 +91,29 @@ try {
   await reset(); await c.run(`l1.setViewState({type:'markdown',state:{file:'a.md',mode:'source',source:true}})`); await sleep(300);
   await assign(`l1.view.containerEl.querySelector('.cm-line')`, ['단락', '제목 2'], 'h', CA); await hover(`l1.view.containerEl.querySelector('.cm-line')`); await press('h', CA); ok('노트 편집 메뉴의 하위 항목', await c.run('l1.view.editor.getValue()'), '## 본문');
 
+  // 글을 쓰던 중에 마우스를 다른 공간으로 옮긴 경우
+  const F2 = ['F2', 0, { vk: 113 }], renaming = () => c.run(`document.querySelector('.is-being-renamed')?.textContent.trim()||document.activeElement.className.split(' ')[0]`), space = () => c.run('P().spaces.now(document).chain[0]');
+  const nudge = async (dx) => { const [x, y] = await c.run('P().spaces.pointer.get(document)'); await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx, y }); await sleep(60); };
+  await reset(); await assign(file('c'), ['이름 변경'], ...F2); await mouse(`document.querySelector('.nav-buttons-container .clickable-icon')`); await sleep(500);
+  ok('새 노트를 만들면 제목을 쓰는 중이다', [await renaming(), await space()], ['inline-title', 'edit']);
+  await nudge(4); ok('마우스가 조금 흔들린 것은 세지 않는다', await space(), 'edit');
+  await hover(file('c')); await press(...F2); ok('새 노트 뒤 파일 목록에서 F2는 그 파일의 이름을 바꾼다', await renaming(), 'c'); await esc();
+  const line = `l1.view.containerEl.querySelector('.cm-content')`, text = () => c.run('l1.view.editor.getValue()');
+  await c.run(`(async()=>{await l1.setViewState({type:'markdown',state:{file:'a.md',mode:'source',source:true}});app.workspace.setActiveLeaf(l1,{focus:true});l1.view.editor.setValue('글');})()`); await sleep(300);
+  await mouse(line); await hover(file('c')); ok('마우스를 옮기면 파일 목록', await space(), 'file-explorer');
+  await c.key('x', 0, { text: 'x' }); ok('이어서 글자를 치면 다시 노트', [await space(), (await text()).includes('x')], ['edit', true]);
+  await press(...F2); ok('그때의 F2는 노트의 이름 변경', await renaming(), 'inline-title');
+  await c.run(`P().settings.rules.push({space:'file-explorer',command:'app:reload',key:{mods:'',key:'H'},on:true})`); await mouse(line); await hover(file('c')); await c.key('h', 0, { text: 'h' }); ok('글자 키는 언제나 글자로 써진다', (await text()).includes('h'), true);
+  await mouse(line); await hover(`document.querySelector('.side-dock-ribbon')`); ok('공간이 아닌 곳을 가리키면 커서가 있는 곳', await space(), 'edit');
+  await hover(file('c')); await c.run(`P().settings.basis='active'`); ok('기준이 마지막으로 누른 곳이면 커서가 있는 곳', await space(), 'edit'); await c.run(`P().settings.basis='hover'`);
+  await c.run(`void l2.view.canvas.createTextNode({pos:{x:-150,y:-60},size:{width:300,height:120},text:'카드',focus:false})`); await sleep(200);
+  await c.run(`(()=>{const n=[...l2.view.canvas.nodes.values()][0];app.workspace.setActiveLeaf(l2,{focus:true});n.startEditing()})()`); await sleep(500); ok('카드 안에서 쓰는 중', await space(), 'card');
+  // 실제 마우스처럼 카드에서 파일까지 이어서 움직인다
+  const glide = async (el) => { const [x, y] = await c.run(`(()=>{const r=${el}.getBoundingClientRect();return[r.left+30,r.top+r.height/2]})()`); for (let i = 20; i >= 0; i--) await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + i * 30, y: y + i * 10 }); await sleep(60); };
+  await glide(file('c')); ok('카드에서 파일 목록으로', await space(), 'file-explorer'); await c.key('k', 0, { text: 'k' }); ok('카드에 글자를 치면 다시 카드', await space(), 'card'); await esc(); await mouse(canvas);
+
   // 겹침과 설정 화면, 저장
+  await reset();
   await mouse(file('a'), 'right'); await mouse(inMenu('이름 변경'), 'right'); await mouse(item('단축키 지정')); await c.key('f', 2); ok('메뉴 항목도 겹침을 알린다', await c.run(`document.querySelector('.keyspace-overlaps').textContent.includes('현재 파일 내 검색')`), true); await esc();
   await reset(); await assign(file('a'), ['이름 변경'], 'n', CA); await c.run(`(async()=>{await app.plugins.disablePlugin('keyspace');await app.plugins.enablePlugin('keyspace');await sleep(200)})()`);
   await hover(file('a')); await press('n', CA); ok('껐다 켜도 작동한다', await c.run(`document.querySelector('.is-being-renamed')?.textContent`), 'a'); await esc();
