@@ -279,10 +279,17 @@ class AssignModal extends Modal {
     this.target = target;
     this.replace = replace;
     this.space = replace?.space || target.space.id;
+    this.key = replace?.key || null;
+    this.held = '';
     this.setTitle(replace ? '단축키 바꾸기' : '단축키 지정');
     this.scope.register(null, null, (e, ctx) => {
       e.preventDefault();
-      if (!e.isComposing && e.keyCode !== 229) this.take({ mods: ctx.modifiers, key: ctx.vkey });
+      if (e.isComposing || e.keyCode === 229) return false;
+      // 키를 이미 골랐으면 Enter는 확정이다
+      if (ctx.vkey === 'Enter' && !ctx.modifiers && this.key) { if (!e.repeat) this.confirm(); return false; }
+      this.key = { mods: ctx.modifiers, key: ctx.vkey };
+      this.held = '';
+      this.draw();
       return false;
     });
   }
@@ -290,23 +297,63 @@ class AssignModal extends Modal {
   onOpen() {
     const { plugin, target } = this, spaces = plugin.allSpaces();
     if (!spaces.some((s) => s.id === target.space.id)) spaces.push(target.space);
-    new Setting(this.contentEl).setName(plugin.commandName(target.command)).setDesc('쓸 키를 누르세요. Esc를 누르면 취소합니다.')
-      .controlEl.createSpan({ cls: 'setting-hotkey mod-active keyspace-wait', text: '키를 누르세요…' });
-    new Setting(this.contentEl).setName('공간').addDropdown((d) => {
+    this.keyEl = new Setting(this.contentEl).setName(plugin.commandName(target.command)).setDesc('쓸 키를 누르세요. 확정하기 전에는 몇 번이든 다시 누를 수 있습니다.')
+      .controlEl.createSpan('setting-hotkey keyspace-wait');
+    this.spaceSetting = new Setting(this.contentEl).setName('공간').addDropdown((d) => {
       for (const s of spaces) d.addOption(s.id, (s.parent ? `${plugin.spaceName(s.parent)} › ` : '') + s.name);
-      d.setValue(this.space).onChange((v) => { this.space = v; d.selectEl.blur(); });
+      d.setValue(this.space).onChange((v) => { this.space = v; d.selectEl.blur(); this.draw(); });
     });
+    new Setting(this.contentEl)
+      .addButton((b) => b.setButtonText('취소').onClick(() => this.close()))
+      .addButton((b) => { this.okButton = b.setButtonText('확정').setCta().onClick(() => this.confirm()); });
+    this.watchModifiers(this.modalEl.win);
+    this.draw();
     // 첫 입력칸에 포커스가 가면 목록이 키를 받으므로 비워 둔다
     this.modalEl.win.setTimeout(() => this.modalEl.doc.activeElement?.blur(), 0);
   }
 
-  take(key) {
-    const { plugin, target, space } = this;
+  onClose() { this.unwatch?.(); }
+
+  /** 옵시디언은 Ctrl, Shift만 누른 것을 scope에 알려 주지 않으므로 직접 듣는다. */
+  watchModifiers(win) {
+    const show = (e) => {
+      if (e.repeat || !['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      // 키를 고른 뒤 손을 떼는 것은 고른 키를 지우지 않는다
+      if (e.type === 'keyup' && !this.held) return;
+      this.held = [e.altKey && 'Alt', e.ctrlKey && 'Ctrl', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean).join(',');
+      this.draw();
+    };
+    const release = () => { this.held = ''; this.draw(); };
+    win.addEventListener('keydown', show, true);
+    win.addEventListener('keyup', show, true);
+    win.addEventListener('blur', release);
+    this.unwatch = () => {
+      win.removeEventListener('keydown', show, true);
+      win.removeEventListener('keyup', show, true);
+      win.removeEventListener('blur', release);
+    };
+  }
+
+  /** 같은 공간에서 이 키를 먼저 쓰고 있는 단축키 */
+  earlier() {
+    const { rules } = this.plugin.settings;
+    return rules.find((r) => r.on && r !== this.replace && r.space === this.space && r.command !== this.target.command && sameKey(r.key, this.key));
+  }
+
+  draw() {
+    const { held, key, plugin } = this, before = this.earlier();
+    this.keyEl.setText(held ? keyText({ mods: held, key: '…' }, ' + ') : key ? keyText(key, ' + ') : '키를 누르세요…');
+    this.keyEl.toggleClass('mod-active', !!held || !key);
+    this.spaceSetting.setDesc(before ? `이 공간에서는 ‘${plugin.commandName(before.command)}’이(가) 같은 키를 먼저 씁니다.` : '');
+    this.okButton.setDisabled(!key);
+  }
+
+  confirm() {
+    const { plugin, target, space, key } = this;
     const isNew = space === target.space.id && !plugin.allSpaces().some((s) => s.id === space);
-    const before = plugin.settings.rules.find((r) => r.on && r !== this.replace && r.space === space && r.command !== target.command && sameKey(r.key, key));
     if (!plugin.assign({ space, command: target.command, key, button: target.button, replace: this.replace })) return;
     if (isNew) { plugin.settings.views.push(target.space); plugin.save(); }
-    new Notice(`${plugin.spaceName(space)}: ${keyText(key, ' + ')} → ${plugin.commandName(target.command)}${before ? `\n같은 키를 쓰는 ‘${plugin.commandName(before.command)}’이(가) 먼저입니다.` : ''}`);
+    new Notice(`${plugin.spaceName(space)}: ${keyText(key, ' + ')} → ${plugin.commandName(target.command)}`);
     this.close();
   }
 }
