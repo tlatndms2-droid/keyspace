@@ -1,0 +1,19 @@
+.keyspace .ks-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.keyspace .ks-bar input[type="search"] { flex: 1; min-width: 140px; }
+.keyspace .ks-skip { display: flex; align-items: center; gap: 6px; font-size: var(--font-ui-small); }
+.keyspace .ks-seg { display: inline-flex; }
+.keyspace .ks-seg button:first-child { border-radius: var(--button-radius) 0 0 var(--button-radius); }
+.keyspace .ks-seg button:last-child { border-radius: 0 var(--button-radius) var(--button-radius) 0; }
+.keyspace button.is-on { background: var(--interactive-accent); color: var(--text-on-accent); }
+.keyspace .ks-head, .keyspace .ks-item { padding-left: calc(var(--ks-depth, 0) * 20px); }
+.keyspace .ks-head { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
+.keyspace .ks-found { font-weight: var(--font-semibold); }
+.keyspace .ks-fold { background: none; box-shadow: none; padding: 0 4px; }
+.keyspace .ks-item { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto 130px 34px; gap: 8px; align-items: center; min-height: 36px; border-bottom: 1px solid var(--background-modifier-border); }
+.keyspace .ks-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keyspace button.ks-name { justify-content: flex-start; }
+.keyspace .is-off .ks-name { color: var(--text-faint); }
+.keyspace .ks-note { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.keyspace .is-unset { color: var(--text-error); }
+.keyspace .ks-icon { padding: 0; }
+.keyspace .ks-add { margin: 6px 0 10px calc(var(--ks-depth, 0) * 20px); }

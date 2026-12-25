@@ -1,0 +1,9 @@
+{
+  "id": "keyspace",
+  "name": "Keyspace",
+  "version": "0.1.0",
+  "minAppVersion": "1.15.1",
+  "description": "같은 단축키를 노트, 캔버스, 파일 목록 같은 공간마다 다르게 씁니다.",
+  "author": "suzakka",
+  "isDesktopOnly": true
+}

@@ -1,0 +1,9 @@
+# Keyspace
+
+같은 단축키를 노트, 캔버스, 파일 목록 같은 공간마다 다르게 쓰는 옵시디언 플러그인입니다. 블렌더의 키맵을 본보기로 삼았습니다.
+
+- 설치: `main.js`, `manifest.json`, `styles.css`를 보관함의 `.obsidian/plugins/keyspace/`에 넣고 켭니다.
+- 시험: `node tests/run.mjs` (따로 만든 `.test` 보관함과 프로필만 씁니다)
+- 옵시디언의 `hotkeys.json`은 읽기만 하고 고치지 않습니다.
+- `workspace.scope`와 `hotkeyManager`는 비공식 기능입니다. 옵시디언을 업데이트한 뒤에는 시험을 다시 돌려 보세요.
+- 기획: [docs/기획.html](docs/기획.html)
