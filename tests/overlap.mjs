@@ -51,7 +51,7 @@ try {
       const done=p.assign({space:b.id,command:'app:go-back',key});if(done===(a===b))twice++;}
     p.settings.rules.length=0;return[out,twice]})()`);
   const parent = { edit: 'note', read: 'note', card: 'canvas' }, up = (x) => (x === 'any' ? [] : parent[x] ? [parent[x], 'any'] : ['any']);
-  const expected = Object.fromEntries(Object.keys(pairs[0]).map((k) => { const [a, b] = k.split('>'); return [k, a === b ? 'same' : up(b).includes(a) ? 'over' : up(a).includes(b) ? 'under' : '-']; }));
+  const expected = Object.fromEntries(Object.keys(pairs[0]).map((k) => { const [a, b] = k.split('>'); return [k, a === b ? 'same' : up(b).includes(a) ? 'apart' : up(a).includes(b) ? 'under' : '-']; }));
   ok(`공간 조합 ${Object.keys(expected).length}가지의 겹침 판단`, pairs[0], expected); ok('같은 공간이면 확정 없이 들어가지 않는다', pairs[1], 0);
 
   // 2. 옵시디언 단축키 전부
@@ -74,7 +74,7 @@ try {
   await ask(`l2.view.containerEl.querySelectorAll('.canvas-control-item')[1]`); await c.key('j', CA); ok('단추와 명령의 겹침', (await warn()).map((x) => x[0]), ['same']);
   const choose = (v) => c.run(`(()=>{const s=document.querySelector('.modal select');s.value='${v}';s.dispatchEvent(new Event('change'))})()`);
   await choose('any'); ok('공간을 넓히면 안내가 바뀐다', [(await warn()).map((x) => x[0]), await okText()], [['under'], '확정']); await c.shot(`${S}/under.png`);
-  await choose('card'); ok('좁히면 또 바뀐다', (await warn()).map((x) => x[0]), ['over']); await choose('pdf'); ok('관계없는 공간이면 사라진다', await warn(), []); await esc();
+  await choose('card'); ok('좁히면 또 바뀐다', (await warn()).map((x) => x[0]), ['apart']); await choose('pdf'); ok('관계없는 공간이면 사라진다', await warn(), []); await esc();
   await c.key('c', 0); await ask(ribbon('명령어 팔레트')); await c.key('c', 2); ok('복사 같은 기본 키', await warn(), [['over', '복사']]); await c.key('k', CA); ok('다시 누르면 안내도 바뀐다', await warn(), []); await enter();
   await ask(ribbon('새 베이스')); await c.key('l', CA); await enter(); await ask(ribbon('새 베이스'), '단축키 바꾸기'); ok('바꾸기에서 자기 키는 겹침이 아니다', await warn(), []); await c.key('k', CA); ok('바꾸기에서 겹침', (await warn())[0], ['same', '단추: 명령어 팔레트 열기']); await enter();
   ok('바꾸면 옮겨진다', (await rules()).filter((x) => x.startsWith('any')), ['any button:새 베이스 생성하기 Alt,Ctrl K']);
@@ -88,7 +88,7 @@ try {
   const chipMenu = async (id, text) => { await c.run(`${row(id)}.scrollIntoView({block:'center'})`); await mouse(`${row(id)}.querySelector('.setting-hotkey')`, 'right'); await mouse(item(text)); };
   await add('app:reload', 'j', CA); ok('⊕에서 같은 공간 겹침', [(await warn()).map((x) => x[0]), await okText()], [['same'], '옮겨서 확정']); await c.shot(`${S}/settings.png`); await esc(); ok('⊕ 취소', (await rules()).length, 2);
   await add('app:reload', 'j', CA); await mouse(okButton); await skip(); ok('⊕에서 옮기기', [(await rules()).sort(), await c.run(`${row('app:reload')}.querySelector('.ks-mine')?.textContent`)], [['pdf app:go-forward Alt,Ctrl M', 'pdf app:reload Alt,Ctrl J'], 'Ctrl + Alt + J']);
-  await add('app:go-back', 'w', 2); ok('⊕에서 옵시디언 단축키와 겹침', await warn(), [['over', '현재 탭 닫기']]); await esc();
+  await add('app:go-back', 'w', 2); ok('⊕: 옵시디언 단축키라도 공간을 정했으면 바로 들어간다', [await c.run(`!!document.querySelector('.modal')`), (await rules()).at(-1)], [false, 'pdf app:go-back Ctrl W']); await c.run('void P().settings.rules.pop();T.draw()');
   await add('app:go-back', 'y', CA); ok('안 겹치면 ⊕에서 바로 들어간다', (await rules()).at(-1), 'pdf app:go-back Alt,Ctrl Y');
   await chipMenu('app:go-forward', '키 바꾸기'); await c.key('j', CA); await sleep(100); ok('키 바꾸기에서 겹침', (await warn()).map((x) => x[0]), ['same']); await esc(); ok('키 바꾸기 취소', (await rules())[0], 'pdf app:go-forward Alt,Ctrl M');
   await chipMenu('app:go-forward', '잠시 끄기'); await add('app:reload', 'm', CA); ok('꺼 둔 키와는 겹치지 않는다', await c.run(`!!document.querySelector('.modal')`), false);
@@ -101,9 +101,12 @@ try {
   const asked = () => c.run(`(()=>{const m=document.querySelector('.modal');return m&&m.querySelector('.modal-title').textContent==='새 단축키 정하기'?[m.querySelector('.setting-item-name').textContent,m.querySelector('select').value,m.querySelector('.keyspace-wait').textContent]:null})()`);
   const press = async () => { await c.key('Enter', 0, { vk: 13 }); await sleep(150); };
   await reset(); await c.run(`B.hide()`);
-  await ask(`document.querySelector('.nav-buttons-container .clickable-icon[aria-label="새 폴더"]')`); await c.key('f', 2); ok('파일 목록의 새 폴더에 Ctrl+F', (await warn())[0], ['over', '현재 파일 내 검색']); await mouse(okButton);
-  ok('현재 파일 내 검색의 창이 이어서 뜬다', await asked(), ['현재 파일 내 검색', 'file-explorer', '키를 누르세요…']); await c.shot(`${S}/next.png`);
-  await c.key('g', CA); await press(); ok('새 키가 들어가고 끝난다', [await rules(), await asked()], [['file-explorer button:새 폴더 Ctrl F', 'file-explorer editor:open-search Alt,Ctrl G'], null]);
+  await ask(`document.querySelector('.nav-buttons-container .clickable-icon[aria-label="새 폴더"]')`); await c.key('f', 2); ok('공간을 정하면 겹침이 아니라 옅은 안내만', [await warn(), await okText(), await c.run(`document.querySelector('.keyspace-overlaps').textContent`)], [[['apart', '현재 파일 내 검색']], '확정', '다른 공간에서는 Ctrl + F 키가 그대로 ‘현재 파일 내 검색’입니다.']); await c.shot(`${S}/apart.png`); await mouse(okButton);
+  ok('이어서 묻지도 않는다', [await asked(), await rules()], [null, ['file-explorer button:새 폴더 Ctrl F']]);
+  await reset(); await ask(ribbon('명령어 팔레트')); await c.key('f', 2); ok('어디서나에 넣으면 경고한다', await warn(), [['over', '현재 파일 내 검색']]); await mouse(okButton); ok('그때는 이어서 묻는다', await asked(), ['현재 파일 내 검색', 'any', '키를 누르세요…']); await c.shot(`${S}/next.png`);
+  await c.key('g', CA); await press(); ok('새 키가 들어가고 끝난다', [await rules(), await asked()], [['any button:명령어 팔레트 열기 Ctrl F', 'any editor:open-search Alt,Ctrl G'], null]);
+  ok('노트 전용 편집 명령은 노트에 넣을 때 경고한다', await c.run(`['note','edit','read','canvas','file-explorer'].map(space=>P().overlaps({space,command:'t',key:{mods:'Ctrl',key:'B'}}).map(o=>o.kind).join())`), ['over', 'over', 'apart', 'apart', 'apart']);
+  ok('파일 목록의 F2', await c.run(`P().overlaps({space:'file-explorer',command:'menu:이름 변경',key:{mods:'',key:'F2'}}).map(o=>o.kind)`), ['apart']);
   await reset(); await ask(ribbon('명령어 팔레트')); await c.key('k', CA); await press(); ok('겹치지 않으면 이어서 뜨지 않는다', await asked(), null);
   await ask(ribbon('새 베이스')); await c.key('k', CA); await press(); ok('단추끼리 교체', await asked(), ['단추: 명령어 팔레트 열기', 'any', '키를 누르세요…']);
   await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, autoRepeat: true }); await sleep(60); ok('누르고 있던 Enter는 새 키가 되지 않는다', await chip(), '키를 누르세요…');
@@ -114,8 +117,9 @@ try {
   await ask(ribbon('새 베이스'), '단축키 바꾸기'); await c.key('w', 2); await press(); ok('이미 가려져 있던 것은 묻지 않는다', (await asked())[0], '단추: 명령어 팔레트 열기'); await esc(); ok('하나만 묻는다', await asked(), null);
   await reset(); await ask(ribbon('명령어 팔레트')); await c.key('c', 2); await press(); ok('복사 같은 기본 키는 이어서 묻지 않는다', await asked(), null);
   await reset(); await c.run(`(()=>{const p=P(),key={mods:'Alt,Ctrl',key:'J'};p.assign({space:'any',command:'app:reload',key});p.assign({space:'canvas',command:'app:go-back',key});B.show();T.space='card';T.draw()})()`);
-  await add('app:go-forward', 'j', CA); await mouse(okButton); ok('설정 ⊕: 가까운 공간의 것만 묻는다', [(await asked())?.slice(0, 2), (await rules()).length], [[await c.run(`P().commandName('app:go-back')`), 'card'], 3]);
-  await c.key('b', CA); await press(); ok('설정 화면에도 바로 보인다', await c.run(`${row('app:go-back')}.querySelector('.ks-mine')?.textContent`), 'Ctrl + Alt + B');
+  await add('app:go-forward', 'j', CA); ok('설정 ⊕: 더 넓은 공간과 같은 키는 바로 들어간다', [await c.run(`!!document.querySelector('.modal')`), (await rules()).length], [false, 3]);
+  await add('app:reload', 'j', CA); await mouse(okButton); ok('설정 ⊕: 같은 공간이면 이어서 묻는다', (await asked())?.slice(0, 2), [await c.run(`P().commandName('app:go-forward')`), 'card']);
+  await c.key('b', CA); await press(); ok('설정 화면에도 바로 보인다', await c.run(`${row('app:go-forward')}.querySelector('.ks-mine')?.textContent`), 'Ctrl + Alt + B');
 
   // 7. 예전에 이미 겹쳐 넣은 설정
   await c.run(`(()=>{const s=P().settings;s.base={};s.rules.length=0;for(const command of ['app:go-back','app:reload'])s.rules.push({space:'any',command,key:{mods:'Ctrl',key:'W'},on:true});T.draw()})()`);

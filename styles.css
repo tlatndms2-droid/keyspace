@@ -30,6 +30,7 @@
 .keyspace-overlap { display: flex; gap: var(--size-4-2); padding: var(--size-4-2) var(--size-4-3); border-radius: var(--radius-s); font-size: var(--font-ui-small); background-color: rgba(var(--color-orange-rgb), 0.14); --icon-size: var(--icon-s); }
 .keyspace-overlap.mod-same { background-color: rgba(var(--color-red-rgb), 0.14); }
 .keyspace-overlap.mod-under { background-color: rgba(var(--color-blue-rgb), 0.1); }
+.keyspace-overlap.mod-apart { padding: 0; background: none; color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .keyspace-overlap-icon { display: flex; flex: none; align-items: center; height: 1.5em; color: var(--color-orange); }
 .mod-same > .keyspace-overlap-icon { color: var(--color-red); }
 .mod-under > .keyspace-overlap-icon { color: var(--color-blue); }
