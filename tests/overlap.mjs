@@ -25,7 +25,9 @@ const last = () => c.run(`(()=>{const r=P().settings.rules.at(-1);return r&&[r.s
 const chip = () => c.run(`document.querySelector('.modal .keyspace-wait')?.textContent`);
 const okButton = `[...document.querySelectorAll('.modal button')].find(e=>e.textContent.includes('확정'))`;
 const hold = async (type, key, modifiers) => { await c.send('Input.dispatchKeyEvent', { type, key, code: `${key}Left`, windowsVirtualKeyCode: { Control: 17, Shift: 16, Alt: 18 }[key], modifiers }); await sleep(60); return chip(); };
-const enter = async () => { await c.key('Enter', 0, { vk: 13 }); await sleep(120); };
+const enter = async () => { await c.key('Enter', 0, { vk: 13 }); await sleep(120); await skip(); };
+// 교체 뒤에 이어서 뜨는 창을 건너뛴다
+const skip = async () => { for (let i = 0; i < 9 && await c.run(`[...document.querySelectorAll('.modal button')].some(e=>e.textContent==='건너뛰기')`); i++) { await c.key('Escape', 0, { vk: 27 }); await sleep(120); } };
 const esc = async () => { await c.key('Escape', 0, { vk: 27 }); await sleep(120); };
 
 setTimeout(() => { console.log('실패 75초 안에 끝나지 않음'); stop(); process.exit(2); }, 75000).unref();
@@ -59,7 +61,7 @@ try {
   await ask(ribbon('명령어 팔레트')); await c.key('w', 2); ok('옵시디언의 탭 닫기와 겹침', [await warn(), await okText()], [[['over', '현재 탭 닫기']], '확정']); await c.shot(`${S}/obsidian.png`); await enter();
   await ask(ribbon('새 베이스')); await c.key('w', 2); ok('리본 단추끼리 겹침', [(await warn())[0], await okText()], [['same', '단추: 명령어 팔레트 열기'], '옮겨서 확정']); await c.shot(`${S}/same.png`);
   await esc(); ok('취소하면 먼저 것이 남는다', await rules(), ['any button:명령어 팔레트 열기 Ctrl W']);
-  await ask(ribbon('새 베이스')); await c.key('w', 2); await mouse(okButton); ok('옮기면 하나만 남는다', await rules(), ['any button:새 베이스 생성하기 Ctrl W']);
+  await ask(ribbon('새 베이스')); await c.key('w', 2); await mouse(okButton); await skip(); ok('옮기면 하나만 남는다', await rules(), ['any button:새 베이스 생성하기 Ctrl W']);
   await mouse(ribbon('명령어 팔레트'), 'right'); ok('빠진 단추는 다시 지정으로', await menu(), ['단축키 지정…']); await esc();
 
   // 4. 리본 단추 전부를 차례로 같은 키에: 매번 알리고 하나만 남는다
@@ -85,7 +87,7 @@ try {
   const add = async (id, ...key) => { await c.run(`${row(id)}.scrollIntoView({block:'center'})`); await mouse(`${row(id)}.querySelector('.setting-add-hotkey-button')`); await c.key(...key); await sleep(100); };
   const chipMenu = async (id, text) => { await c.run(`${row(id)}.scrollIntoView({block:'center'})`); await mouse(`${row(id)}.querySelector('.setting-hotkey')`, 'right'); await mouse(item(text)); };
   await add('app:reload', 'j', CA); ok('⊕에서 같은 공간 겹침', [(await warn()).map((x) => x[0]), await okText()], [['same'], '옮겨서 확정']); await c.shot(`${S}/settings.png`); await esc(); ok('⊕ 취소', (await rules()).length, 2);
-  await add('app:reload', 'j', CA); await mouse(okButton); ok('⊕에서 옮기기', [(await rules()).sort(), await c.run(`${row('app:reload')}.querySelector('.ks-mine')?.textContent`)], [['pdf app:go-forward Alt,Ctrl M', 'pdf app:reload Alt,Ctrl J'], 'Ctrl + Alt + J']);
+  await add('app:reload', 'j', CA); await mouse(okButton); await skip(); ok('⊕에서 옮기기', [(await rules()).sort(), await c.run(`${row('app:reload')}.querySelector('.ks-mine')?.textContent`)], [['pdf app:go-forward Alt,Ctrl M', 'pdf app:reload Alt,Ctrl J'], 'Ctrl + Alt + J']);
   await add('app:go-back', 'w', 2); ok('⊕에서 옵시디언 단축키와 겹침', await warn(), [['over', '현재 탭 닫기']]); await esc();
   await add('app:go-back', 'y', CA); ok('안 겹치면 ⊕에서 바로 들어간다', (await rules()).at(-1), 'pdf app:go-back Alt,Ctrl Y');
   await chipMenu('app:go-forward', '키 바꾸기'); await c.key('j', CA); await sleep(100); ok('키 바꾸기에서 겹침', (await warn()).map((x) => x[0]), ['same']); await esc(); ok('키 바꾸기 취소', (await rules())[0], 'pdf app:go-forward Alt,Ctrl M');
@@ -94,6 +96,26 @@ try {
   await c.run(`P().assign({space:'any',command:'app:go-back',key:{mods:'Alt,Ctrl',key:'U'}});T.space='any';T.draw()`);
   await chipMenu('workspace:close', '키 바꾸기'); await c.key('u', CA); await sleep(100); ok('옵시디언 단축키를 바꿀 때 겹침', (await warn()).map((x) => x[0]), ['same']); await esc(); ok('취소하면 옵시디언 키도 그대로', await c.run('P().settings.base'), {});
   await chipMenu('workspace:close', '키 바꾸기'); await c.key('u', CA); await sleep(100); await enter(); ok('확정하면 끄고 옮긴다', [await c.run('P().settings.base'), (await rules()).filter((x) => x.startsWith('any'))], [{ 'workspace:close|Ctrl+W': { on: false } }, ['any workspace:close Alt,Ctrl U']]);
+
+  // 6-1. 교체하면 키를 내준 쪽의 창이 이어서 뜬다
+  const asked = () => c.run(`(()=>{const m=document.querySelector('.modal');return m&&m.querySelector('.modal-title').textContent==='새 단축키 정하기'?[m.querySelector('.setting-item-name').textContent,m.querySelector('select').value,m.querySelector('.keyspace-wait').textContent]:null})()`);
+  const press = async () => { await c.key('Enter', 0, { vk: 13 }); await sleep(150); };
+  await reset(); await c.run(`B.hide()`);
+  await ask(`document.querySelector('.nav-buttons-container .clickable-icon[aria-label="새 폴더"]')`); await c.key('f', 2); ok('파일 목록의 새 폴더에 Ctrl+F', (await warn())[0], ['over', '현재 파일 내 검색']); await mouse(okButton);
+  ok('현재 파일 내 검색의 창이 이어서 뜬다', await asked(), ['현재 파일 내 검색', 'file-explorer', '키를 누르세요…']); await c.shot(`${S}/next.png`);
+  await c.key('g', CA); await press(); ok('새 키가 들어가고 끝난다', [await rules(), await asked()], [['file-explorer button:새 폴더 Ctrl F', 'file-explorer editor:open-search Alt,Ctrl G'], null]);
+  await reset(); await ask(ribbon('명령어 팔레트')); await c.key('k', CA); await press(); ok('겹치지 않으면 이어서 뜨지 않는다', await asked(), null);
+  await ask(ribbon('새 베이스')); await c.key('k', CA); await press(); ok('단추끼리 교체', await asked(), ['단추: 명령어 팔레트 열기', 'any', '키를 누르세요…']);
+  await c.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, autoRepeat: true }); await sleep(60); ok('누르고 있던 Enter는 새 키가 되지 않는다', await chip(), '키를 누르세요…');
+  await c.key('w', 2); await press(); ok('그 창에서 또 교체하면 또 이어진다', await asked(), ['현재 탭 닫기', 'any', '키를 누르세요…']); await esc();
+  ok('건너뛰면 끝난다', [await rules(), await asked()], [['any button:새 베이스 생성하기 Alt,Ctrl K', 'any button:명령어 팔레트 열기 Ctrl W'], null]);
+  await mouse(`l2.view.containerEl.querySelector('.canvas-wrapper')`); await c.key('w', 2); await sleep(250); ok('옮긴 단추가 새 키로 눌린다', await c.run(`document.querySelector('.prompt input')?.placeholder.includes('명령')`), true); await esc();
+  await ask(ribbon('명령어 팔레트'), '단축키 바꾸기'); await press(); ok('바꾸지 않고 확정하면 묻지 않는다', await asked(), null);
+  await ask(ribbon('새 베이스'), '단축키 바꾸기'); await c.key('w', 2); await press(); ok('이미 가려져 있던 것은 묻지 않는다', (await asked())[0], '단추: 명령어 팔레트 열기'); await esc(); ok('하나만 묻는다', await asked(), null);
+  await reset(); await ask(ribbon('명령어 팔레트')); await c.key('c', 2); await press(); ok('복사 같은 기본 키는 이어서 묻지 않는다', await asked(), null);
+  await reset(); await c.run(`(()=>{const p=P(),key={mods:'Alt,Ctrl',key:'J'};p.assign({space:'any',command:'app:reload',key});p.assign({space:'canvas',command:'app:go-back',key});B.show();T.space='card';T.draw()})()`);
+  await add('app:go-forward', 'j', CA); await mouse(okButton); ok('설정 ⊕: 가까운 공간의 것만 묻는다', [(await asked())?.slice(0, 2), (await rules()).length], [[await c.run(`P().commandName('app:go-back')`), 'card'], 3]);
+  await c.key('b', CA); await press(); ok('설정 화면에도 바로 보인다', await c.run(`${row('app:go-back')}.querySelector('.ks-mine')?.textContent`), 'Ctrl + Alt + B');
 
   // 7. 예전에 이미 겹쳐 넣은 설정
   await c.run(`(()=>{const s=P().settings;s.base={};s.rules.length=0;for(const command of ['app:go-back','app:reload'])s.rules.push({space:'any',command,key:{mods:'Ctrl',key:'W'},on:true});T.draw()})()`);

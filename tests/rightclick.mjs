@@ -25,7 +25,9 @@ const last = () => c.run(`(()=>{const r=P().settings.rules.at(-1);return r&&[r.s
 const chip = () => c.run(`document.querySelector('.modal .keyspace-wait')?.textContent`);
 const okButton = `[...document.querySelectorAll('.modal button')].find(e=>e.textContent.includes('확정'))`;
 const hold = async (type, key, modifiers) => { await c.send('Input.dispatchKeyEvent', { type, key, code: `${key}Left`, windowsVirtualKeyCode: { Control: 17, Shift: 16, Alt: 18 }[key], modifiers }); await sleep(60); return chip(); };
-const enter = async () => { await c.key('Enter', 0, { vk: 13 }); await sleep(120); };
+const enter = async () => { await c.key('Enter', 0, { vk: 13 }); await sleep(120); await skip(); };
+// 교체 뒤에 이어서 뜨는 창을 건너뛴다
+const skip = async () => { for (let i = 0; i < 9 && await c.run(`[...document.querySelectorAll('.modal button')].some(e=>e.textContent==='건너뛰기')`); i++) { await c.key('Escape', 0, { vk: 27 }); await sleep(120); } };
 const esc = async () => { await c.key('Escape', 0, { vk: 27 }); await sleep(120); };
 
 setTimeout(() => { console.log('실패 75초 안에 끝나지 않음'); stop(); process.exit(2); }, 75000).unref();
