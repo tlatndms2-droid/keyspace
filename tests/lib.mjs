@@ -2,7 +2,8 @@
 import {spawn} from 'node:child_process';import {copyFileSync,writeFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {homedir} from 'node:os';import {execFileSync} from 'node:child_process';
 const HOME=homedir().replaceAll('\\','/');
-export const S=new URL('../.test',import.meta.url).pathname.slice(1);export const PORT=9392;
+// 시험을 나눠 동시에 돌릴 때는 폴더와 포트를 다르게 준다
+export const S=new URL('../'+(process.env.KS_TEST||'.test'),import.meta.url).pathname.slice(1);export const PORT=+(process.env.KS_PORT||9392);
 export const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export async function start(){mkdirSync(S+'/profile',{recursive:true});mkdirSync(S+'/vault/.obsidian/plugins/keyspace',{recursive:true});const id='ce59ce59ce59ce59';
  writeFileSync(S+'/profile/obsidian.json',JSON.stringify({vaults:{[id]:{path:(S+'/vault').replaceAll('/','\\'),ts:1,open:true}},updateDisabled:true}));
