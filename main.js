@@ -80,6 +80,9 @@ class SpaceFinder {
   }
 }
 
+/** 명령이 아니라서 옵시디언 단축키 목록에 없는 기본 편집 키 */
+const EDIT_KEYS = { 'Ctrl+C': '복사', 'Ctrl+X': '잘라내기', 'Ctrl+V': '붙여넣기', 'Ctrl+Shift+V': '서식 없이 붙여넣기', 'Ctrl+A': '모두 선택', 'Ctrl+Z': '실행 취소', 'Ctrl+Y': '다시 실행', 'Ctrl+Shift+Z': '다시 실행' };
+
 // ---------- 화면의 단추 ----------
 // 명령이 아닌 단추에도 키를 줄 수 있도록 단추의 생김새를 적어 두고, 키를 누르면 찾아서 대신 누른다.
 const BUTTONS = 'button, .clickable-icon, .canvas-control-item, [role="button"]';
@@ -252,10 +255,32 @@ module.exports = class Keyspace extends Plugin {
     return false;
   }
 
-  /** 단축키를 넣는다. replace가 있으면 그 단축키를 고친다. 넣을 수 없는 키면 false */
-  assign({ space, command, key, button, replace }) {
+  /**
+   * 이 키를 넣으면 겹치는 것들. 키를 넣는 모든 길이 이것으로 확인한다.
+   * same: 같은 공간이라 하나만 작동한다. over: 넣는 것이 대신 실행된다. under: 더 좁은 공간에서는 상대가 실행된다.
+   */
+  overlaps({ space, command, key, replace }) {
+    const spaces = this.allSpaces(), parentOf = (id) => (id === 'any' ? null : spaces.find((s) => s.id === id)?.parent || 'any');
+    const contains = (wide, id) => { for (let p = parentOf(id); p; p = parentOf(p)) if (p === wide) return true; return false; };
+    const kind = (other) => (other === space ? 'same' : contains(other, space) ? 'over' : contains(space, other) ? 'under' : null);
+    const found = this.settings.rules
+      .filter((r) => r.on && r !== replace && r.command !== command && sameKey(r.key, key) && kind(r.space))
+      .map((rule) => ({ kind: kind(rule.space), rule, where: this.spaceName(rule.space), name: this.commandName(rule.command) }));
+    for (const h of this.baseHotkeys()) {
+      if (h.command !== command && !this.settings.base[h.id] && sameKey(h.key, key)) found.push({ kind: 'over', where: '옵시디언', name: this.commandName(h.command) });
+    }
+    const edit = EDIT_KEYS[keyText(key)];
+    if (edit) found.push({ kind: 'over', where: '기본 편집 키', name: edit });
+    return found.sort((x, y) => ['same', 'over', 'under'].indexOf(x.kind) - ['same', 'over', 'under'].indexOf(y.kind));
+  }
+
+  /** 단축키를 넣는다. replace가 있으면 그 단축키를 고친다. 같은 공간에서 겹치면 move일 때만 상대에게서 키를 빼고 넣는다. */
+  assign({ space, command, key, button, replace, move }) {
     if (!this.isAllowed(space, key)) return false;
     const { rules } = this.settings;
+    const taken = this.overlaps({ space, command, key, replace }).filter((o) => o.kind === 'same');
+    if (taken.length && !move) return false;
+    for (const { rule } of taken) rules.remove(rule);
     const same = rules.find((r) => r !== replace && r.space === space && r.command === command && sameKey(r.key, key));
     if (same) { same.on = true; if (replace) rules.remove(replace); }
     else if (replace) Object.assign(replace, { space, key, on: true });
@@ -273,13 +298,15 @@ module.exports = class Keyspace extends Plugin {
 
 // ---------- 오른쪽 클릭으로 지정 ----------
 class AssignModal extends Modal {
-  constructor(plugin, target, replace) {
+  /** replace: 고칠 단축키, key: 미리 누른 키, done: 확정한 뒤 할 일 */
+  constructor(plugin, target, { replace, key, done } = {}) {
     super(plugin.app);
     this.plugin = plugin;
     this.target = target;
     this.replace = replace;
     this.space = replace?.space || target.space.id;
-    this.key = replace?.key || null;
+    this.key = key || replace?.key || null;
+    this.done = done;
     this.held = '';
     this.setTitle(replace ? '단축키 바꾸기' : '단축키 지정');
     this.scope.register(null, null, (e, ctx) => {
@@ -299,7 +326,8 @@ class AssignModal extends Modal {
     if (!spaces.some((s) => s.id === target.space.id)) spaces.push(target.space);
     this.keyEl = new Setting(this.contentEl).setName(plugin.commandName(target.command)).setDesc('쓸 키를 누르세요. 확정하기 전에는 몇 번이든 다시 누를 수 있습니다.')
       .controlEl.createSpan('setting-hotkey keyspace-wait');
-    this.spaceSetting = new Setting(this.contentEl).setName('공간').addDropdown((d) => {
+    this.overlapEl = this.contentEl.createDiv({ cls: 'keyspace-overlaps', attr: { role: 'alert' } });
+    new Setting(this.contentEl).setName('공간').addDropdown((d) => {
       for (const s of spaces) d.addOption(s.id, (s.parent ? `${plugin.spaceName(s.parent)} › ` : '') + s.name);
       d.setValue(this.space).onChange((v) => { this.space = v; d.selectEl.blur(); this.draw(); });
     });
@@ -334,27 +362,38 @@ class AssignModal extends Modal {
     };
   }
 
-  /** 같은 공간에서 이 키를 먼저 쓰고 있는 단축키 */
-  earlier() {
-    const { rules } = this.plugin.settings;
-    return rules.find((r) => r.on && r !== this.replace && r.space === this.space && r.command !== this.target.command && sameKey(r.key, this.key));
-  }
-
   draw() {
-    const { held, key, plugin } = this, before = this.earlier();
+    const { held, key, plugin, space, replace } = this;
+    const found = key && !held ? plugin.overlaps({ space, command: this.target.command, key, replace }) : [];
+    const taken = found.some((o) => o.kind === 'same');
     this.keyEl.setText(held ? keyText({ mods: held, key: '…' }, ' + ') : key ? keyText(key, ' + ') : '키를 누르세요…');
     this.keyEl.toggleClass('mod-active', !!held || !key);
-    this.spaceSetting.setDesc(before ? `이 공간에서는 ‘${plugin.commandName(before.command)}’이(가) 같은 키를 먼저 씁니다.` : '');
-    this.okButton.setDisabled(!key);
+    this.keyEl.toggleClass('keyspace-taken', taken);
+
+    this.overlapEl.empty();
+    for (const o of found) {
+      const line = this.overlapEl.createDiv(`keyspace-overlap mod-${o.kind}`);
+      setIcon(line.createSpan('keyspace-overlap-icon'), o.kind === 'under' ? 'info' : 'alert-triangle');
+      line.createSpan({ text: {
+        same: `같은 공간의 ‘${o.name}’에서 이미 쓰는 키입니다. 확정하면 그쪽에서는 빠집니다.`,
+        over: `겹침: ${o.where}의 ‘${o.name}’ 대신 실행됩니다.`,
+        under: `겹침: ${o.where}에서는 이것 대신 ‘${o.name}’ 단축키가 실행됩니다.`,
+      }[o.kind] });
+    }
+    this.okButton.setDisabled(!key).setButtonText(taken ? '옮겨서 확정' : '확정');
+    this.okButton.buttonEl.toggleClass('mod-warning', taken);
+    this.okButton.buttonEl.toggleClass('mod-cta', !taken);
   }
 
   confirm() {
     const { plugin, target, space, key } = this;
     const isNew = space === target.space.id && !plugin.allSpaces().some((s) => s.id === space);
-    if (!plugin.assign({ space, command: target.command, key, button: target.button, replace: this.replace })) return;
+    const taken = plugin.overlaps({ space, command: target.command, key, replace: this.replace }).filter((o) => o.kind === 'same');
+    if (!plugin.assign({ space, command: target.command, key, button: target.button, replace: this.replace, move: true })) return;
     if (isNew) { plugin.settings.views.push(target.space); plugin.save(); }
-    new Notice(`${plugin.spaceName(space)}: ${keyText(key, ' + ')} → ${plugin.commandName(target.command)}`);
+    new Notice(`${plugin.spaceName(space)}: ${keyText(key, ' + ')} → ${plugin.commandName(target.command)}${taken.map((o) => `\n‘${o.name}’에서는 뺐습니다.`).join('')}`);
     this.close();
+    this.done?.();
   }
 }
 
@@ -425,7 +464,7 @@ class RightClick {
   fill(menu, target) {
     const { plugin } = this;
     const rule = plugin.settings.rules.find((r) => r.command === target.command && r.space === target.space.id) || plugin.settings.rules.find((r) => r.command === target.command);
-    const ask = () => { target.close?.(); new AssignModal(plugin, target, rule).open(); };
+    const ask = () => { target.close?.(); new AssignModal(plugin, target, { replace: rule }).open(); };
     menu.addItem((i) => i.setSection('keyspace').setTitle(rule ? `단축키 바꾸기… (${keyText(rule.key, ' + ')})` : '단축키 지정…').setIcon('command').onClick(ask));
     if (rule) menu.addItem((i) => i.setSection('keyspace').setTitle('단축키 지우기').setIcon('x').onClick(() => { plugin.settings.rules.remove(rule); plugin.save(); }));
   }
@@ -684,8 +723,12 @@ class KeyspaceTab extends PluginSettingTab {
     chip.toggleClass('ks-inherited', !editable);
     chip.toggleClass('ks-waits', !!waits);
     chip.toggleClass('ks-off', !h.on);
+    // 예전에 같은 공간에 겹쳐 넣은 키는 하나만 작동하므로 눈에 띄게 한다
+    const clash = h.rule && h.on && all.find((x) => x.rule && x.on && x.from === h.from && x.command !== h.command && sameKey(x.key, h.key));
+    chip.toggleClass('ks-clash', !!clash);
     const notes = [];
     if (!h.on) notes.push('꺼 둔 단축키입니다.');
+    if (clash) notes.push(`같은 공간에서 ‘${this.commandName(clash.command)}’ 단축키와 겹칩니다.`);
     if (waits) notes.push(`‘${this.commandName(first.command)}’이(가) 먼저입니다.`);
     if (!editable) notes.push(`${this.spaceName(h.from)}에서 이어받았습니다.`);
     if (h.rule && isPlain(h.key)) notes.push('글을 쓰는 중에는 작동하지 않습니다.');
@@ -704,7 +747,7 @@ class KeyspaceTab extends PluginSettingTab {
   chipMenu(h, chips) {
     const menu = new Menu();
     menu.addItem((i) => i.setTitle('키 바꾸기').setIcon('keyboard').onClick(() => this.askKey(chips, null, (key) => this.changeKey(h, key))));
-    menu.addItem((i) => i.setTitle(h.on ? '잠시 끄기' : '다시 켜기').setIcon(h.on ? 'toggle-left' : 'toggle-right').onClick(() => { this.turn(h, !h.on); this.commit(); }));
+    menu.addItem((i) => i.setTitle(h.on ? '잠시 끄기' : '다시 켜기').setIcon(h.on ? 'toggle-left' : 'toggle-right').onClick(() => this.toggleKey(h)));
     if (h.rule) menu.addItem((i) => i.setTitle('지우기').setIcon('trash-2').setWarning(true).onClick(() => this.removeKey(h)));
     return menu;
   }
@@ -720,16 +763,27 @@ class KeyspaceTab extends PluginSettingTab {
     this.commit();
   }
 
-  /** 옵시디언 단축키는 고칠 수 없으므로 끄고 새 키를 ‘어디서나’에 넣는다. */
-  changeKey(h, key) {
-    if (h.base) { if (this.addRule(h.command, key)) { this.turn(h, false); this.commit(); } return; }
-    if (this.plugin.assign({ space: h.rule.space, command: h.command, key, replace: h.rule })) this.draw();
+  /** 다시 켤 때도 그사이 다른 단축키가 같은 키를 쓰게 되었을 수 있다. */
+  toggleKey(h) {
+    if (h.rule && !h.on) return this.assign({ space: h.rule.space, command: h.command, key: h.key, replace: h.rule });
+    this.turn(h, !h.on);
+    this.commit();
   }
 
-  addRule(command, key) {
-    if (!this.plugin.assign({ space: this.space, command, key })) return false;
-    this.draw();
-    return true;
+  /** 옵시디언 단축키는 고칠 수 없으므로 끄고 새 키를 ‘어디서나’에 넣는다. */
+  changeKey(h, key) {
+    if (h.rule) this.assign({ space: h.rule.space, command: h.command, key, replace: h.rule });
+    else this.assign({ space: 'any', command: h.command, key }, () => { this.turn(h, false); this.commit(); });
+  }
+
+  addRule(command, key) { this.assign({ space: this.space, command, key }); }
+
+  /** 겹치는 것이 없으면 바로 넣고, 있으면 지정 창에서 보여 주고 확정받는다. */
+  assign(rule, done = () => this.draw()) {
+    if (!this.plugin.isAllowed(rule.space, rule.key)) return;
+    if (!this.plugin.overlaps(rule).length) { if (this.plugin.assign(rule)) done(); return; }
+    const space = this.plugin.allSpaces().find((s) => s.id === rule.space);
+    new AssignModal(this.plugin, { command: rule.command, space }, { replace: rule.replace, key: rule.key, done }).open();
   }
 
   /** 한 키가 공간마다 하는 일 */

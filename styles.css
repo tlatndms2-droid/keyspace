@@ -23,3 +23,13 @@
 .keyspace .input-right-decorator.setting-hotkey { padding: 2px var(--size-4-2); }
 .keyspace .ks-section { padding: var(--size-4-3) var(--setting-items-padding-x) var(--size-4-1); color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); }
 .keyspace-wait { padding-inline-end: var(--size-4-2); align-self: center; }
+/* .keyspace-*는 설정 창 밖의 지정 창에서 쓴다 */
+.keyspace .ks-clash, .setting-hotkey.keyspace-taken { background-color: rgba(var(--color-red-rgb), 0.16); color: var(--text-error); }
+.keyspace-overlaps { display: flex; flex-direction: column; gap: var(--size-4-1); margin-bottom: var(--size-4-3); }
+.keyspace-overlaps:empty { display: none; }
+.keyspace-overlap { display: flex; gap: var(--size-4-2); padding: var(--size-4-2) var(--size-4-3); border-radius: var(--radius-s); font-size: var(--font-ui-small); background-color: rgba(var(--color-orange-rgb), 0.14); --icon-size: var(--icon-s); }
+.keyspace-overlap.mod-same { background-color: rgba(var(--color-red-rgb), 0.14); }
+.keyspace-overlap.mod-under { background-color: rgba(var(--color-blue-rgb), 0.1); }
+.keyspace-overlap-icon { display: flex; flex: none; align-items: center; height: 1.5em; color: var(--color-orange); }
+.mod-same > .keyspace-overlap-icon { color: var(--color-red); }
+.mod-under > .keyspace-overlap-icon { color: var(--color-blue); }

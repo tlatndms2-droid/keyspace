@@ -23,7 +23,7 @@ const item = (text) => `[...document.querySelectorAll('.menu-item')].find(e=>e.t
 const menu = () => c.run(`[...document.querySelectorAll('.menu .menu-item')].map(e=>e.textContent).filter(t=>t.includes('단축키'))`);
 const last = () => c.run(`(()=>{const r=P().settings.rules.at(-1);return r&&[r.space,r.command,r.key.mods,r.key.key]})()`);
 const chip = () => c.run(`document.querySelector('.modal .keyspace-wait')?.textContent`);
-const okButton = `[...document.querySelectorAll('.modal button')].find(e=>e.textContent==='확정')`;
+const okButton = `[...document.querySelectorAll('.modal button')].find(e=>e.textContent.includes('확정'))`;
 const hold = async (type, key, modifiers) => { await c.send('Input.dispatchKeyEvent', { type, key, code: `${key}Left`, windowsVirtualKeyCode: { Control: 17, Shift: 16, Alt: 18 }[key], modifiers }); await sleep(60); return chip(); };
 const enter = async () => { await c.key('Enter', 0, { vk: 13 }); await sleep(120); };
 const esc = async () => { await c.key('Escape', 0, { vk: 27 }); await sleep(120); };
@@ -74,7 +74,7 @@ try {
   ok('공간을 바꿔 지정한다', await last(), ['file-explorer', want, 'Alt,Ctrl', 'P']);
 
   // 방해하지 않기
-  await mouse(`[...l1.view.containerEl.querySelectorAll('.view-action')].find(e=>e.isShown())`, 'right'); await mouse(item('단축키 지정')); const count = await c.run('P().settings.rules.length'); await c.key('q'); ok('같은 키를 먼저 쓰는 것을 미리 알려 준다', await c.run(`document.querySelector('.modal').textContent.includes('‘단추: 시험 단추’이(가) 같은 키를 먼저')`), true); await c.shot(`${S}/same.png`); await esc();
+  await mouse(`[...l1.view.containerEl.querySelectorAll('.view-action')].find(e=>e.isShown())`, 'right'); await mouse(item('단축키 지정')); const count = await c.run('P().settings.rules.length'); await c.key('q'); ok('같은 키를 먼저 쓰는 것을 미리 알려 준다', await c.run(`document.querySelector('.modal').textContent.includes('같은 공간의 ‘단추: 시험 단추’에서 이미')`), true); await c.shot(`${S}/same.png`); await esc();
   ok('키를 골랐어도 Esc는 취소', [await c.run('P().settings.rules.length'), await c.run(`!!document.querySelector('.modal')`)], [count, false]);
   await mouse(`document.querySelector('.nav-file-title')`, 'right'); ok('파일의 원래 메뉴에는 끼어들지 않는다', [await menu(), await c.run(`document.querySelectorAll('.menu-item').length>3`)], [[], true]); await esc();
   await c.run(`app.plugins.disablePlugin('keyspace')`); await sleep(150); await mouse(zoom, 'right'); ok('끄면 메뉴에 나오지 않는다', await menu(), []);
