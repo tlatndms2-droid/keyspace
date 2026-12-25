@@ -33,3 +33,4 @@
 .keyspace-overlap-icon { display: flex; flex: none; align-items: center; height: 1.5em; color: var(--color-orange); }
 .mod-same > .keyspace-overlap-icon { color: var(--color-red); }
 .mod-under > .keyspace-overlap-icon { color: var(--color-blue); }
+.keyspace-aim { margin-bottom: var(--size-4-1); }

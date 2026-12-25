@@ -110,6 +110,8 @@ function findButton(button, roots) {
   return null;
 }
 
+const titleOf = (item) => item.titleEl.textContent.trim();
+
 // ---------- 키 처리 ----------
 class KeyRouter {
   constructor(plugin) {
@@ -165,7 +167,7 @@ class KeyRouter {
     for (const space of chain) {
       for (const rule of rules) {
         if (rule.space !== space || (typing && isPlain(rule.key))) continue;
-        const cmd = rule.button ? this.buttonCommand(rule.button, leaf) : this.app.commands.commands[rule.command];
+        const cmd = rule.button?.path ? this.plugin.rightClick.menuCommand(rule.button, space === 'any' ? null : leaf, eventDocument(e)) : rule.button ? this.buttonCommand(rule.button, leaf) : this.app.commands.commands[rule.command];
         if (cmd && this.tryCommand(cmd, space === 'any' ? null : leaf, e)) return true;
       }
     }
@@ -174,10 +176,15 @@ class KeyRouter {
 
   /** 단추를 명령처럼 다룬다. 지금 화면에서 먼저 찾고, 없으면 리본처럼 화면 밖에 있는 단추를 찾는다. */
   buttonCommand(button, leaf) {
+    const usable = () => this.usableButton(button, leaf);
+    return { id: button.label, checkCallback: (checking) => { const el = usable(); if (el && !checking) el.click(); return !!el; } };
+  }
+
+  usableButton(button, leaf) {
     const docs = new Set([leaf?.view.containerEl.ownerDocument || document, document]);
     const roots = [...(leaf ? [{ root: leaf.view.containerEl }] : []), ...[...docs].map((doc) => ({ root: doc.body, skip: `.workspace-leaf-content, ${NOT_BUTTONS}` }))];
-    const usable = () => { const el = findButton(button, roots); return el && !el.disabled && !el.hasClass('is-disabled') ? el : null; };
-    return { id: button.label, checkCallback: (checking) => { const el = usable(); if (el && !checking) el.click(); return !!el; } };
+    const el = findButton(button, roots);
+    return el && !el.disabled && !el.hasClass('is-disabled') ? el : null;
   }
 
   /** 명령은 활성 화면에서 실행되므로 마우스가 있는 화면을 먼저 활성으로 바꾼다. 쓸 수 없으면 되돌린다. */
@@ -222,8 +229,8 @@ module.exports = class Keyspace extends Plugin {
       this.spaces.watch(document);
       this.app.workspace.iterateAllLeaves((leaf) => this.spaces.watch(leaf.view.containerEl.ownerDocument));
       this.registerEvent(this.app.workspace.on('window-open', (_, win) => this.spaces.watch(win.document)));
-      this.attached = new KeyRouter(this).attach();
-      if (this.attached) new RightClick(this).attach();
+      this.attached = (this.router = new KeyRouter(this)).attach();
+      if (this.attached) (this.rightClick = new RightClick(this)).attach();
       else new Notice('Keyspace가 이 옵시디언 버전에서 작동하지 않습니다. 원래 단축키는 그대로입니다.');
     });
   }
@@ -244,6 +251,7 @@ module.exports = class Keyspace extends Plugin {
 
   commandName(id) {
     if (id.startsWith('button:')) return `단추: ${id.slice(7)}`;
+    if (id.startsWith('menu:')) return `메뉴: ${id.slice(5)}`;
     return this.app.commands.commands[id]?.name || `${id} (지금 없는 명령)`;
   }
 
@@ -338,6 +346,11 @@ class AssignModal extends Modal {
     if (!spaces.some((s) => s.id === target.space.id)) spaces.push(target.space);
     this.keyEl = new Setting(this.contentEl).setName(plugin.commandName(target.command)).setDesc(this.lost || '쓸 키를 누르세요. 확정하기 전에는 몇 번이든 다시 누를 수 있습니다.')
       .controlEl.createSpan('setting-hotkey keyspace-wait');
+    if (target.button?.path && !target.button.opener) {
+      const danger = target.button.danger, line = this.contentEl.createDiv(`keyspace-overlap keyspace-aim ${danger ? 'mod-same' : 'mod-under'}`);
+      setIcon(line.createSpan('keyspace-overlap-icon'), danger ? 'alert-triangle' : 'mouse-pointer-2');
+      line.createSpan({ text: `키를 누르는 순간 마우스가 올라가 있는 것이 대상이 됩니다.${danger ? ' 지우는 항목이니 주의하세요.' : ''}` });
+    }
     this.overlapEl = this.contentEl.createDiv({ cls: 'keyspace-overlaps', attr: { role: 'alert' } });
     new Setting(this.contentEl).setName('공간').addDropdown((d) => {
       for (const s of spaces) d.addOption(s.id, (s.parent ? `${plugin.spaceName(s.parent)} › ` : '') + s.name);
@@ -429,7 +442,7 @@ class AssignModal extends Modal {
 }
 
 class RightClick {
-  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; }
+  constructor(plugin) { this.plugin = plugin; this.app = plugin.app; this.menus = new WeakMap(); }
 
   attach() {
     const { plugin, app } = this;
@@ -439,6 +452,7 @@ class RightClick {
       watched.add(win);
       plugin.registerDomEvent(win, 'contextmenu', (e) => this.before(e), { capture: true });
       plugin.registerDomEvent(win, 'contextmenu', (e) => this.after(e));
+      plugin.registerDomEvent(win, 'click', (e) => this.remember(e), { capture: true });
       // 옵시디언의 리본 단추와 명령 팔레트는 오른쪽 클릭에도 실행되므로 그 둘만 막는다.
       plugin.registerDomEvent(win, 'auxclick', (e) => {
         if (!this.off && e.button === 2 && e.target.instanceOf(Element) && (e.target.closest('.side-dock-ribbon-action') || this.commandAt(e.target))) e.stopImmediatePropagation();
@@ -451,15 +465,20 @@ class RightClick {
     // 이미 오른쪽 클릭 메뉴가 있는 단추라면 그 메뉴 안에 넣는다.
     const self = this, proto = Menu.prototype, original = proto.showAtPosition;
     const patched = function (...args) {
+      if (self.pending) return self.runPending(this);
+      self.menus.set(this.dom, { menu: this, origin: self.origin });
       try { if (self.target) self.fill(this, self.target); } catch (err) { console.error('Keyspace: 메뉴에 넣지 못했습니다', err); }
       self.target = null;
       return original.apply(this, args);
     };
     proto.showAtPosition = patched;
-    plugin.register(() => { this.off = true; this.target = null; if (proto.showAtPosition === patched) proto.showAtPosition = original; });
+    plugin.register(() => { this.off = true; this.target = this.pending = null; if (proto.showAtPosition === patched) proto.showAtPosition = original; });
   }
 
   before(e) {
+    if (this.off || this.pending) return;
+    if (e.target.instanceOf(Element) && e.target.closest('.menu')) { this.target = null; this.askMenuItem(e); return; }
+    this.remember(e);
     this.target = this.off || !e.target.instanceOf(Element) ? null : this.commandAt(e.target) || this.buttonAt(e.target);
     if (this.target) e.view.setTimeout(() => { this.target = null; }, 0);
   }
@@ -469,6 +488,85 @@ class RightClick {
     e.preventDefault();
     new Menu().addItem((i) => i.setSection('keyspace').setTitle(this.plugin.commandName(this.target.command)).setIsLabel(true)).showAtMouseEvent(e);
   }
+
+  /** 다음에 열릴 메뉴가 어디서 열렸는지 적어 둔다. */
+  remember(e) {
+    if (!this.pending && e.target.instanceOf(Element) && !e.target.closest('.menu')) this.origin = { el: e.target, byButton: e.type === 'click', time: Date.now() };
+  }
+
+  /** 메뉴 안에서 오른쪽 클릭: 그 메뉴를 닫고 항목의 단축키 메뉴를 띄운다. */
+  askMenuItem(e) {
+    const target = this.menuItemAt(e.target);
+    if (!target) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    target.root.hide();
+    this.target = target;
+    new Menu().addItem((i) => i.setSection('keyspace').setTitle(this.plugin.commandName(target.command)).setIsLabel(true)).showAtMouseEvent(e);
+  }
+
+  menuItemAt(el) {
+    let { menu, origin } = this.menus.get(el.closest('.menu')) || {};
+    const item = menu?.items.find((i) => i.titleEl && i.dom.contains(el));
+    if (!item || item.submenu || item.section === 'keyspace' || !item.callback) return null;
+    const path = [titleOf(item)];
+    while (menu.parentMenu) {
+      const inner = menu;
+      menu = menu.parentMenu;
+      path.unshift(titleOf(menu.items.find((i) => i.submenu === inner)));
+      origin = this.menus.get(menu.dom)?.origin;
+    }
+    if (!origin || origin.el.closest('.modal, .keyspace')) return null;
+
+    const at = this.placeOf(origin.el), found = origin.byButton && origin.el.closest(BUTTONS), opener = found ? describeButton(found) : null;
+    if (origin.byButton && !opener) return null;
+    const from = opener ? [opener.label] : at === 'tab' ? ['탭'] : [];
+    const button = { path, at, opener, danger: item.dom.hasClass('is-warning') };
+    return { command: `menu:${[...from, ...path].join(' › ')}`, button, root: menu, space: at === 'view' ? this.homeOf(this.plugin.spaces.leafAt(origin.el)) : SPACES[0] };
+  }
+
+  placeOf(el) { return el.closest('.workspace-tab-header') ? 'tab' : this.plugin.spaces.leafAt(el) ? 'view' : 'outside'; }
+
+  /** 메뉴 항목을 명령처럼 다룬다. leaf가 있으면 마우스도 그 화면 위에 있어야 한다. */
+  menuCommand(button, leaf, doc) {
+    const { plugin } = this;
+    const find = () => {
+      if (button.opener) return plugin.router.usableButton(button.opener, leaf || this.app.workspace.activeLeaf);
+      const at = plugin.spaces.pointer.get(doc), el = at && doc.elementFromPoint(...at);
+      return el && this.placeOf(el) === button.at && (!leaf || plugin.spaces.leafAt(el) === leaf) ? el : null;
+    };
+    return { id: button.path.join(' › '), checkCallback: (checking) => { const el = find(); if (el && !checking) this.openHidden(button, el, doc); return !!el; } };
+  }
+
+  /** 메뉴를 여는 동작을 그대로 하되, 메뉴가 화면에 나오기 직전에 가로채 항목만 실행한다. */
+  openHidden(button, el, doc) {
+    const pending = this.pending = { button };
+    if (button.opener) el.click();
+    else {
+      const [clientX, clientY] = this.plugin.spaces.pointer.get(doc);
+      el.dispatchEvent(new doc.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, view: doc.win, button: 2, clientX, clientY }));
+    }
+    // 옵시디언은 메뉴를 조금 늦게 띄우기도 한다
+    doc.win.setTimeout(() => { if (this.pending === pending) { this.pending = null; this.missing(button); } }, 200);
+  }
+
+  runPending(menu) {
+    const { button } = this.pending;
+    this.pending = null;
+    let items = menu, item;
+    for (const title of button.path) {
+      items?.sort();
+      item = items?.items.find((i) => i.titleEl && !i.disabled && titleOf(i) === title);
+      items = item?.submenu;
+    }
+    const { hideCallback } = menu;
+    menu.hideCallback = null;
+    if (item?.callback) item.callback(new MouseEvent('click')); else this.missing(button);
+    hideCallback?.();
+    return menu;
+  }
+
+  missing(button) { new Notice(`여기의 메뉴에는 지금 쓸 수 있는 ‘${button.path.join(' › ')}’이(가) 없습니다.`); }
 
   /** 명령 팔레트의 한 줄 */
   commandAt(el) {
@@ -597,7 +695,7 @@ class KeyspaceTab extends PluginSettingTab {
   }
 
   spaceHint(space) {
-    if (space.id === 'any') return '모든 공간에서 씁니다. 옵시디언 단축키도 여기서 끌 수 있습니다. 화면의 단추나 명령 팔레트의 명령을 오른쪽 클릭해도 지정됩니다.';
+    if (space.id === 'any') return '모든 공간에서 씁니다. 옵시디언 단축키도 여기서 끌 수 있습니다. 화면의 단추, 메뉴 항목, 명령 팔레트의 명령을 오른쪽 클릭해도 지정됩니다.';
     const parent = this.plugin.allSpaces().find((s) => s.id === space.parent);
     return `여기에 없는 키는 ${parent ? `${parent.name} 전체, ` : ''}어디서나, 옵시디언 단축키 순서로 찾습니다.`;
   }
