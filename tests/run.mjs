@@ -85,7 +85,6 @@ try {
   // 옵시디언 기본 단축키 끄기, 바꾸기, 건너뛰기
   const idL = 't:any|Ctrl+Alt+L';
   await rules([], { base: { [idL]: { on: false } } }); ok('기본 단축키 끄기', await took('l', CA), []);
-  await rules([], { base: { [idL]: { key: { mods: 'Alt,Ctrl', key: 'M' } } } }); ok('기본 단축키 바꾸기', [await took('l', CA), await took('m', CA)], [[], ['any']]);
   await rules([]); ok('되돌리면 원래대로', await took('l', CA), ['any']);
   await focus('l2'); await rules([], { skipUnavailable: true }); ok('겹친 기본 단축키 건너뛰기', await took('k', CA), ['canvas']);
 
@@ -100,23 +99,27 @@ try {
   // 설정 화면: 새 창을 띄우지 않도록 본 창 안에 그려서 시험한다
   await rules([['canvas', 't:canvas', '^J'], ['canvas', 't:editor', 'H'], ['file-explorer', 't:files', '^L']]);
   await c.run(`(()=>{const t=window.T=app.setting.pluginTabs.find(t=>t.id==='keyspace');const box=window.B=document.body.createDiv();box.style.cssText='position:fixed;inset:40px 120px;z-index:99;overflow:auto;background:var(--background-primary);padding:24px';box.append(t.containerEl);t.display()})()`);
-  const click = (s) => c.run(`(()=>{const b=[...B.querySelectorAll('button')].filter(b=>b.textContent.includes('${s}')).at(-1);b.click();return !!b})()`);
-  await c.shot(`${S}/tab.png`);
-  await click('키 눌러 찾기'); await c.key('l', CA); await sleep(60);
-  ok('키를 눌러 찾기', await c.run(`[...B.querySelectorAll('.ks-found')].map(x=>x.textContent)`), ['어디서나', '파일 목록']); await c.shot(`${S}/find.png`);
-  await c.run(`(()=>{T.query='';T.display()})()`); await click('▸ PDF'); await click('새로 추가');
-  ok('새 항목', await c.run('P().settings.rules.at(-1)'), { space: 'pdf', command: '', key: null, on: true });
-  await c.run(`P().settings.rules.pop();T.display()`);
-  await click('H'); await c.key('m', CA); ok('키 바꾸기', await c.run('P().settings.rules[1].key'), { mods: 'Alt,Ctrl', key: 'M' });
-  await click('✕'); ok('지우기', await c.run('P().settings.rules.length'), 2);
-  await click('▸ 어디서나'); await c.run(`[...B.querySelectorAll('.ks-item')].find(r=>r.textContent.includes('시험 any')).querySelector('input').click()`); await sleep(60);
-  ok('화면에서 기본 단축키 끄기', await c.run('P().settings.base'), { [idL]: { on: false } }); await click('↶'); await sleep(60);
+  const click = (sel, text = '') => c.run(`(()=>{const b=[...B.querySelectorAll('${sel}')].find(b=>b.textContent.includes('${text}'));b.click();return !!b})()`);
+  const row = (name, sel) => c.run(`[...B.querySelectorAll('.mod-hotkeys .setting-item')].find(r=>r.querySelector('.setting-item-name').textContent==='${name}').querySelector('${sel}').click()`);
+  const chips = (name) => c.run(`[...[...B.querySelectorAll('.mod-hotkeys .setting-item')].find(r=>r.querySelector('.setting-item-name').textContent==='${name}').querySelectorAll('.setting-hotkey')].map(x=>x.textContent)`);
+  await click('.ks-tab', '캔버스');
+  ok('캔버스 탭에 지정한 키와 이어받은 키가 보인다', [await chips('시험 canvas'), await chips('시험 any'), await chips('시험 pdf')], [['Ctrl + Alt + K', 'Ctrl + Alt + J'].reverse(), ['Ctrl + Alt + L'], ['미할당됨']]);
+  await click('.setting-group-filter', '내가 할당한'); ok('내가 할당한 단축키만', await c.run(`[...B.querySelectorAll('.mod-hotkeys .setting-item-name')].map(x=>x.textContent)`), ['시험 canvas', '시험 editor']); await c.shot(`${S}/tab.png`);
+  await click('.setting-group-filter', '전체'); await click('.ks-sub', '카드 안 글쓰기');
+  await row('시험 pdf', '.setting-add-hotkey-button'); await c.key('h'); await sleep(60); ok('글 쓰는 공간은 글자 키를 받지 않는다', await c.run(`P().settings.rules.length`), 3);
+  await c.run(`document.querySelectorAll('.notice').forEach(x=>x.click())`);
+  await row('시험 pdf', '.setting-add-hotkey-button'); await c.key('h', CA); await sleep(60); ok('⊕로 단축키 추가', await c.run('P().settings.rules.at(-1)'), { space: 'card', command: 't:pdf', key: { mods: 'Alt,Ctrl', key: 'H' }, on: true });
+  await row('시험 pdf', '.setting-delete-hotkey'); ok('✕로 지우기', await c.run('P().settings.rules.length'), 3);
+  await click('.input-right-decorator'); await c.key('l', CA); await sleep(60);
+  ok('키를 눌러 찾기', await c.run(`[...B.querySelectorAll('.ks-section')].map(x=>x.textContent)`), ['파일 목록', '옵시디언 단축키']); await c.shot(`${S}/find.png`);
+  await click('.hotkey-filter-clear'); await click('.ks-tab', '어디서나'); await row('시험 any', '.setting-delete-hotkey');
+  ok('화면에서 기본 단축키 끄기', await c.run('P().settings.base'), { [idL]: { on: false } }); await row('시험 any', '.setting-restore-hotkey-button');
   ok('화면에서 기본값으로', await c.run('P().settings.base'), {});
   await c.run('B.remove()'); await sleep(200);
-  ok('저장된다', JSON.parse(readFileSync(`${V}/.obsidian/plugins/keyspace/data.json`, 'utf8')).rules.length, 2);
+  ok('저장된다', JSON.parse(readFileSync(`${V}/.obsidian/plugins/keyspace/data.json`, 'utf8')).rules.length, 3);
 
   await c.run(`(async()=>{await app.plugins.disablePlugin('keyspace');await app.plugins.enablePlugin('keyspace');await sleep(150)})()`);
-  ok('다시 켜도 지정한 키가 남는다', await c.run('P().settings.rules.map(r=>r.key.key)'), ['J', 'L']);
+  ok('다시 켜도 지정한 키가 남는다', await c.run('P().settings.rules.map(r=>r.key.key)'), ['J', 'H', 'L']);
 
   // 끄고 나서
   await c.run(`(async()=>{await app.plugins.disablePluginAndSave('keyspace');await sleep(100)})()`); await c.run(`document.activeElement.blur()`);

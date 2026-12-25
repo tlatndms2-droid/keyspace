@@ -1,15 +1,15 @@
 'use strict';
-const { Plugin, PluginSettingTab, Scope, FuzzySuggestModal, Notice } = require('obsidian');
+const { Menu, Modal, Notice, Plugin, PluginSettingTab, Scope, Setting, SettingGroup, prepareFuzzySearch, setIcon, setTooltip } = require('obsidian');
 
 const SPACES = [
-  { id: 'any', name: '어디서나' },
-  { id: 'note', name: '노트' },
+  { id: 'any', name: '어디서나', icon: 'globe' },
+  { id: 'note', name: '노트', icon: 'file-text' },
   { id: 'edit', name: '편집', parent: 'note' },
   { id: 'read', name: '읽기', parent: 'note' },
-  { id: 'canvas', name: '캔버스' },
+  { id: 'canvas', name: '캔버스', icon: 'layout-dashboard' },
   { id: 'card', name: '카드 안 글쓰기', parent: 'canvas' },
-  { id: 'pdf', name: 'PDF' },
-  { id: 'file-explorer', name: '파일 목록' },
+  { id: 'pdf', name: 'PDF', icon: 'book-open' },
+  { id: 'file-explorer', name: '파일 목록', icon: 'folder' },
 ];
 const TYPING_SPACES = ['edit', 'card'];
 const BUILTIN_VIEWS = ['markdown', 'canvas', 'pdf', 'file-explorer', 'empty'];
@@ -18,7 +18,7 @@ const TYPING = 'input, textarea, select, [contenteditable="true"], .cm-content';
 
 // ---------- 키 ----------
 // 키는 { mods: 'Alt,Ctrl', key: 'E' } 꼴이다. mods는 옵시디언과 같은 정렬 순서를 쓴다.
-const keyText = (k) => (k ? [...['Ctrl', 'Meta', 'Alt', 'Shift'].filter((m) => k.mods.split(',').includes(m)).map((m) => (m === 'Meta' ? 'Win' : m)), k.key === ' ' ? 'Space' : k.key].join('+') : '');
+const keyText = (k, sep = '+') => (k ? [...['Ctrl', 'Meta', 'Alt', 'Shift'].filter((m) => k.mods.split(',').includes(m)).map((m) => (m === 'Meta' ? 'Win' : m)), k.key === ' ' ? 'Space' : k.key].join(sep) : '');
 /** 글자를 치는 데 쓰는 키인가 (Ctrl, Alt, Win이 없고 F1~F24도 아님) */
 const isPlain = (k) => !/Ctrl|Alt|Meta/.test(k.mods) && !/^F\d+$/.test(k.key);
 const matches = (k, ctx) => !!k && k.mods === ctx.modifiers && (k.key === ctx.vkey || k.key.toLowerCase() === (ctx.key || '').toLowerCase());
@@ -104,7 +104,7 @@ class KeyRouter {
       if (own) scope.handleKey = before; else delete scope.handleKey;
     });
 
-    // 2) 옵시디언 기본 단축키: 여기서 끄거나 바꾼 키만 대신 처리하고 나머지는 원래 함수에 맡긴다.
+    // 2) 옵시디언 기본 단축키: 여기서 끈 키만 대신 처리하고 나머지는 원래 함수에 맡긴다.
     const original = entry.func;
     const base = (e, ctx) => {
       const result = this.guard(() => this.runBase(e, ctx));
@@ -158,16 +158,12 @@ class KeyRouter {
   /** false: 처리함, undefined: 다음 처리기로, null: 원래 함수에 맡김 */
   runBase(e, ctx) {
     const { base, skipUnavailable } = this.plugin.settings;
-    const all = this.plugin.baseHotkeys();
-    const touched = all.some((h) => base[h.id] && (matches(h.key, ctx) || matches(base[h.id].key, ctx)));
-    if (!touched && !(skipUnavailable && all.filter((h) => matches(h.key, ctx)).length > 1)) return null;
+    const same = this.plugin.baseHotkeys().filter((h) => matches(h.key, ctx));
+    if (!same.some((h) => base[h.id]) && !(skipUnavailable && same.length > 1)) return null;
 
-    const typing = !!innerFocus(eventDocument(e))?.closest(TYPING);
     let found = false;
-    for (const h of all) {
-      const change = base[h.id];
-      if (change?.on === false || !matches(change?.key || h.key, ctx)) continue;
-      if (change?.key && isPlain(change.key) && (typing || e.isComposing || e.keyCode === 229)) continue;
+    for (const h of same) {
+      if (base[h.id]) continue;
       const cmd = this.app.commands.commands[h.command];
       if (!cmd || (e.repeat && !cmd.repeatable)) continue;
       found = true;
@@ -211,21 +207,29 @@ module.exports = class Keyspace extends Plugin {
 };
 
 // ---------- 설정 화면 ----------
-class Picker extends FuzzySuggestModal {
-  constructor(app, items, onPick) { super(app); this.items = items; this.onPick = onPick; }
-  getItems() { return this.items; }
-  getItemText(item) { return item.name; }
-  onChooseItem(item) { this.onPick(item); }
+// 옵시디언 단축키 화면과 같은 부품(setting-group, setting-hotkey 등)을 써서 테마까지 그대로 따른다.
+class Confirm extends Modal {
+  constructor(app, title, text, action, run) {
+    super(app);
+    this.setTitle(title);
+    this.contentEl.createEl('p', { text });
+    new Setting(this.contentEl)
+      .addButton((b) => b.setButtonText('취소').onClick(() => this.close()))
+      .addButton((b) => b.setButtonText(action).setWarning().onClick(() => { this.close(); run(); }));
+  }
 }
+
+const FILTERS = [['all', '전체'], ['assigned', '할당됨'], ['mine', '내가 할당한 단축키들'], ['none', '미할당됨']];
 
 class KeyspaceTab extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
     this.icon = 'keyboard';
-    this.open = new Set(['canvas', 'canvas*']);
+    this.space = 'any';
+    this.filter = 'all';
     this.query = '';
-    this.queryBy = 'name';
+    this.keyFilter = null;
   }
 
   get settings() { return this.plugin.settings; }
@@ -235,46 +239,140 @@ class KeyspaceTab extends PluginSettingTab {
     root.empty();
     root.addClass('keyspace');
     if (this.plugin.attached === false) root.createEl('p', { cls: 'mod-warning', text: '이 옵시디언 버전에서는 Keyspace가 작동하지 않습니다. 원래 단축키는 그대로 작동합니다.' });
+    if (!this.plugin.allSpaces().some((s) => s.id === this.space)) this.space = 'any';
 
-    const find = root.createDiv('ks-bar');
-    this.toggle(find, [['name', '이름'], ['key', '키']], () => this.queryBy, (v) => { this.queryBy = v; this.draw(); });
-    this.searchEl = find.createEl('input', { type: 'search', placeholder: '찾기', attr: { 'aria-label': '찾기' } });
-    this.searchEl.value = this.query;
-    this.searchEl.addEventListener('input', () => { this.query = this.searchEl.value; this.draw(); });
-    const press = find.createEl('button', { text: '키 눌러 찾기' });
-    press.addEventListener('click', () => this.listen(press, (key) => {
-      this.queryBy = 'key'; this.query = keyText(key); this.display();
-    }));
+    new SettingGroup(root)
+      .addSetting((s) => s.setName('공간 기준').setDesc('어느 공간의 단축키를 쓸지 정합니다. 글을 쓰는 중에는 항상 커서가 있는 곳을 따릅니다.')
+        .addDropdown((d) => d.addOption('hover', '마우스가 있는 곳').addOption('active', '마지막으로 누른 곳').setValue(this.settings.basis).onChange((v) => { this.settings.basis = v; this.plugin.save(); })))
+      .addSetting((s) => s.setName('쓸 수 없는 명령 건너뛰기').setDesc('옵시디언 단축키끼리 겹치면 지금 쓸 수 있는 명령을 찾아 실행합니다.')
+        .addToggle((t) => t.setValue(this.settings.skipUnavailable).onChange((v) => { this.settings.skipUnavailable = v; this.plugin.save(); })));
 
-    const basis = root.createDiv('ks-bar');
-    basis.createSpan({ text: '공간 기준' });
-    this.toggle(basis, [['hover', '마우스가 있는 곳'], ['active', '마지막으로 누른 곳']], () => this.settings.basis, (v) => { this.settings.basis = v; this.plugin.save(); });
-    const skip = basis.createEl('label', { cls: 'ks-skip' });
-    const box = skip.createEl('input', { type: 'checkbox' });
-    box.checked = this.settings.skipUnavailable;
-    box.addEventListener('change', () => { this.settings.skipUnavailable = box.checked; this.plugin.save(); });
-    skip.appendText('옵시디언 단축키가 겹치면 지금 쓸 수 없는 명령은 건너뛰기');
-
-    this.treeEl = root.createDiv('ks-tree');
+    const group = new SettingGroup(root).addClass('mod-list', 'mod-hotkeys');
+    this.listEl = group.listEl;
+    group.addSearchControl((el) => { this.spacesEl = el; el.addClass('ks-spaces'); });
+    group.addSearch((search) => {
+      search.setPlaceholder('필터...').setValue(this.query).onChange((v) => { this.query = v; this.drawList(); });
+      search.containerEl.addClass('mod-hotkey');
+      this.keyFilterEl = search.containerEl.createDiv('input-right-decorator');
+    });
+    group.addSearchControl((el) => { this.filtersEl = el.createDiv('setting-group-filters'); });
     this.draw();
   }
 
   hide() { this.stopListening(); super.hide(); }
 
-  toggle(parent, options, get, set) {
-    const el = parent.createDiv('ks-seg');
-    const paint = () => [...el.children].forEach((b, i) => { b.toggleClass('is-on', options[i][0] === get()); b.setAttribute('aria-pressed', String(options[i][0] === get())); });
-    for (const [value, text] of options) el.createEl('button', { text }).addEventListener('click', () => { set(value); paint(); });
-    paint();
+  draw() { this.drawSpaces(); this.drawKeyFilter(); this.drawFilters(); this.drawList(); }
+
+  // 저장을 기다렸다 그리면 그 사이 시작한 키 받기가 취소되므로 먼저 그린다.
+  commit() { this.draw(); return this.plugin.save(); }
+
+  // --- 공간 고르기 ---
+  drawSpaces() {
+    const el = this.spacesEl, spaces = this.plugin.allSpaces();
+    const now = spaces.find((s) => s.id === this.space), top = now.parent ? spaces.find((s) => s.id === now.parent) : now;
+    const count = (s) => this.settings.rules.filter((r) => r.space === s.id || spaces.find((x) => x.id === r.space)?.parent === s.id).length;
+    el.empty();
+
+    const tabs = el.createDiv({ cls: 'ks-tabs', attr: { role: 'tablist', 'aria-label': '공간' } });
+    for (const s of spaces.filter((x) => !x.parent)) {
+      const tab = this.press(tabs.createDiv({ cls: 'ks-tab', attr: { role: 'tab' } }), () => this.pickSpace(s.id));
+      setIcon(tab.createSpan('ks-tab-icon'), s.icon || 'app-window');
+      tab.createSpan({ text: s.name });
+      if (count(s)) tab.createSpan({ cls: 'ks-count', text: String(count(s)) });
+      const on = !this.keyFilter && s === top;
+      tab.toggleClass('is-active', on);
+      tab.setAttribute('aria-selected', String(on));
+    }
+    const add = this.press(tabs.createDiv({ cls: 'clickable-icon' }), (e) => this.addView(e));
+    setIcon(add, 'plus');
+    setTooltip(add, '다른 화면 추가');
+
+    const line = el.createDiv('ks-line');
+    if (this.keyFilter) { line.createSpan({ cls: 'ks-hint', text: `${keyText(this.keyFilter)} 키를 쓰는 곳을 좁은 공간부터 보여 줍니다.` }); return; }
+    const children = spaces.filter((s) => s.parent === top.id);
+    if (children.length) for (const s of [top, ...children]) {
+      this.press(line.createDiv({ cls: 'ks-tab ks-sub', text: s === top ? `${s.name} 전체` : s.name }), () => this.pickSpace(s.id)).toggleClass('is-active', s === now);
+    }
+    line.createSpan({ cls: 'ks-hint', text: this.spaceHint(now) });
+    if (now.custom) this.lineIcon(line, 'trash-2', '이 화면 빼기', () => new Confirm(this.app, '화면 빼기', `‘${now.name}’에 지정한 단축키도 함께 지워집니다.`, '빼기', () => {
+      this.settings.views = this.settings.views.filter((v) => v.id !== now.id);
+      this.clearSpace(now.id); this.space = 'any'; this.commit();
+    }).open());
+    else if (this.isChanged(now.id)) this.lineIcon(line, 'rotate-ccw', '이 공간 되돌리기', () => new Confirm(this.app, '이 공간 되돌리기', `‘${now.name}’에 지정한 단축키를 모두 지웁니다.`, '되돌리기', () => { this.clearSpace(now.id); this.commit(); }).open());
+  }
+
+  spaceHint(space) {
+    if (space.id === 'any') return '모든 공간에서 씁니다. 옵시디언 단축키도 여기서 끌 수 있습니다.';
+    const parent = this.plugin.allSpaces().find((s) => s.id === space.parent);
+    return `여기에 없는 키는 ${parent ? `${parent.name} 전체, ` : ''}어디서나, 옵시디언 단축키 순서로 찾습니다.`;
+  }
+
+  press(el, run) {
+    el.setAttribute('tabindex', '0');
+    el.addEventListener('click', run);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); run(e); } });
+    return el;
+  }
+
+  lineIcon(parent, icon, label, run) {
+    const el = this.press(parent.createDiv('clickable-icon'), run);
+    setIcon(el, icon);
+    setTooltip(el, label);
+  }
+
+  pickSpace(id) { this.space = id; this.keyFilter = null; this.draw(); }
+  isChanged(space) { return this.settings.rules.some((r) => r.space === space) || (space === 'any' && Object.keys(this.settings.base).length > 0); }
+  clearSpace(space) {
+    this.settings.rules = this.settings.rules.filter((r) => r.space !== space);
+    if (space === 'any') this.settings.base = {};
+  }
+
+  addView(e) {
+    const known = new Set([...BUILTIN_VIEWS, ...this.settings.views.map((v) => v.id)]), open = new Map();
+    this.app.workspace.iterateAllLeaves(({ view }) => { const id = view.getViewType(); if (!known.has(id)) open.set(id, { id, name: view.getDisplayText(), icon: view.getIcon() }); });
+    const menu = new Menu();
+    menu.addItem((i) => i.setTitle(open.size ? '지금 열려 있는 화면' : '원하는 화면을 먼저 열어 두세요').setIsLabel(true));
+    for (const v of open.values()) menu.addItem((i) => i.setTitle(v.name).setIcon(v.icon).onClick(() => { this.settings.views.push(v); this.space = v.id; this.keyFilter = null; this.commit(); }));
+    const r = e.currentTarget.getBoundingClientRect();
+    menu.showAtPosition({ x: r.left, y: r.bottom }, e.currentTarget.ownerDocument);
+  }
+
+  // --- 키로 거르기 ---
+  drawKeyFilter() {
+    const el = this.keyFilterEl;
+    el.empty();
+    el.className = `input-right-decorator ${this.keyFilter ? 'mod-active-hotkey-filter' : 'clickable-icon'}`;
+    el.onclick = null;
+    if (this.keyFilter) {
+      el.createSpan({ text: keyText(this.keyFilter) });
+      const clear = el.createSpan('hotkey-filter-clear');
+      setIcon(clear, 'x');
+      setTooltip(clear, '키 거름 지우기');
+      clear.onclick = () => this.setKeyFilter(null);
+      return;
+    }
+    setIcon(el, 'keyboard');
+    setTooltip(el, '키를 눌러 찾기');
+    el.onclick = () => {
+      el.className = 'input-right-decorator setting-hotkey mod-active';
+      el.setText('키를 누르세요…');
+      this.listen((key) => this.setKeyFilter(key), () => this.drawKeyFilter());
+    };
+  }
+
+  setKeyFilter(key) { this.keyFilter = key; this.draw(); }
+
+  drawFilters() {
+    this.filtersEl.empty();
+    this.filtersEl.parentElement.toggle(!this.keyFilter);
+    for (const [id, name] of FILTERS) this.press(this.filtersEl.createDiv({ cls: 'setting-group-filter', text: name }), () => { this.filter = id; this.drawFilters(); this.drawList(); }).toggleClass('is-active', this.filter === id);
   }
 
   // --- 키 받기: 옵시디언 단축키 화면과 같은 방식으로 scope를 잠시 얹는다 ---
-  listen(button, done) {
+  listen(done, cancel) {
     this.stopListening();
-    const scope = new Scope(), text = button.textContent;
-    button.setText('키를 누르세요…');
-    button.addClass('is-on');
-    this.stop = () => { this.app.keymap.popScope(scope); button.setText(text); button.removeClass('is-on'); this.stop = null; };
+    const scope = new Scope();
+    this.stop = () => { this.app.keymap.popScope(scope); this.stop = null; cancel(); };
     scope.register(null, null, (e, ctx) => {
       e.preventDefault();
       if (e.isComposing || e.keyCode === 229) return false;
@@ -287,154 +385,150 @@ class KeyspaceTab extends PluginSettingTab {
 
   stopListening() { this.stop?.(); }
 
-  // --- 목록 ---
-  itemsIn(space) {
-    const rules = this.settings.rules.filter((r) => r.space === space).map((rule) => ({ rule, command: rule.command, key: rule.key, on: rule.on }));
-    if (space !== 'any' && space !== 'edit') return rules;
-    const editor = this.app.commands.editorCommands || {};
-    const base = this.plugin.baseHotkeys()
-      .filter((h) => this.app.commands.commands[h.command] && (h.command in editor ? 'edit' : 'any') === space)
-      .map((h) => ({ base: h, change: this.settings.base[h.id], command: h.command, key: this.settings.base[h.id]?.key || h.key, on: this.settings.base[h.id]?.on !== false }));
-    return [...rules, ...base];
+  // --- 명령 목록 ---
+  /** 이 공간에서 키를 눌렀을 때 살펴보는 순서대로 늘어놓은 모든 단축키 */
+  hotkeysIn(space) {
+    const spaces = this.plugin.allSpaces(), parent = spaces.find((s) => s.id === space)?.parent;
+    const chain = [...new Set([space, parent, 'any'].filter(Boolean))];
+    return [
+      ...chain.flatMap((id) => this.settings.rules.filter((r) => r.space === id).map((rule) => ({ rule, from: id, command: rule.command, key: rule.key, on: rule.on }))),
+      ...this.plugin.baseHotkeys().map((h) => ({ base: h.id, from: 'obsidian', command: h.command, key: h.key, on: !this.settings.base[h.id] })),
+    ].filter((h) => h.command && h.key);
   }
 
   commandName(id) { return this.app.commands.commands[id]?.name || `${id} (지금 없는 명령)`; }
+  spaceName(id) { return id === 'obsidian' ? '옵시디언 단축키' : this.plugin.allSpaces().find((s) => s.id === id)?.name || id; }
 
-  isHit(item) {
-    const q = this.query.trim().toLowerCase();
-    if (this.queryBy === 'name') return !!item.command && this.commandName(item.command).toLowerCase().includes(q);
-    const parts = keyText(item.key).toLowerCase().split('+'), wanted = q.split(/[+\s]+/).filter(Boolean);
-    return wanted.length > 1 ? wanted.length === parts.length && wanted.every((w) => parts.includes(w)) : parts.includes(wanted[0]);
-  }
-
-  // 저장을 기다렸다 그리면 그 사이 시작한 키 받기가 취소되므로 먼저 그린다.
-  commit() { this.draw(); return this.plugin.save(); }
-
-  draw() {
+  drawList() {
     this.stopListening();
-    this.treeEl.empty();
-    const spaces = this.plugin.allSpaces();
-    if (this.query.trim()) return this.drawFound(spaces);
-    for (const s of spaces.filter((x) => !x.parent)) this.drawGroup(s, spaces, 0);
-    this.treeEl.createEl('button', { text: '＋ 다른 화면 추가', cls: 'ks-add' }).addEventListener('click', () => this.addView());
+    const scroller = this.containerEl, top = scroller.scrollTop;
+    this.listEl.empty();
+    if (this.keyFilter) this.drawByKey(); else this.drawCommands();
+    if (!this.listEl.childElementCount) new Setting(this.listEl).setName('찾은 명령이 없습니다.').settingEl.addClass('mod-empty-state');
+    scroller.scrollTop = top;
   }
 
-  drawFound(spaces) {
-    let any = false;
-    for (const s of spaces) {
-      const found = this.itemsIn(s.id).filter((x) => this.isHit(x));
-      if (!found.length) continue;
-      any = true;
-      const parent = spaces.find((x) => x.id === s.parent);
-      this.treeEl.createDiv({ cls: 'ks-head ks-found', text: (parent ? `${parent.name} › ` : '') + s.name });
-      for (const item of found) this.drawItem(item, 1, found);
+  drawCommands() {
+    const all = this.hotkeysIn(this.space), byCommand = new Map();
+    for (const h of all) byCommand.set(h.command, [...(byCommand.get(h.command) || []), h]);
+    const isMine = (h) => (h.rule ? h.from === this.space : this.space === 'any' && !h.on);
+    const ids = new Set([...Object.keys(this.app.commands.commands), ...all.filter((h) => h.rule).map((h) => h.command)]);
+    const rows = [...ids].map((id) => ({ id, name: this.commandName(id), keys: byCommand.get(id) || [] })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const search = this.query.trim() ? prepareFuzzySearch(this.query.trim()) : null;
+    for (const row of rows) {
+      if (search && !search(row.name) && !search(row.id)) continue;
+      if (this.filter === 'assigned' && !row.keys.length) continue;
+      if (this.filter === 'mine' && !row.keys.some(isMine)) continue;
+      if (this.filter === 'none' && row.keys.length) continue;
+      this.drawCommand(row, all);
     }
-    if (!any) this.treeEl.createEl('p', { cls: 'setting-item-description', text: '찾은 항목이 없습니다.' });
   }
 
-  drawGroup(space, spaces, depth) {
-    if (!this.drawHead(space.id, space.name, depth, space)) return;
-    const children = spaces.filter((x) => x.parent === space.id);
-    if (!children.length) return this.drawItems(space.id, depth + 1);
-    if (this.drawHead(`${space.id}*`, `${space.name} (전체)`, depth + 1)) this.drawItems(space.id, depth + 2);
-    for (const child of children) this.drawGroup(child, spaces, depth + 1);
-  }
+  drawCommand({ id, name, keys }, all) {
+    const setting = new Setting(this.listEl).setName(name), control = setting.controlEl;
+    const chips = control.createDiv('setting-command-hotkeys');
+    for (const h of keys) this.drawChip(chips, h, all, h.rule ? h.from === this.space : this.space === 'any');
+    if (!keys.length) chips.createSpan({ cls: 'setting-hotkey mod-empty', text: '미할당됨' });
 
-  drawHead(key, name, depth, space) {
-    const isOpen = this.open.has(key);
-    const head = this.treeEl.createDiv('ks-head');
-    head.style.setProperty('--ks-depth', depth);
-    const fold = head.createEl('button', { cls: 'ks-fold', text: `${isOpen ? '▾' : '▸'} ${name}`, attr: { 'aria-expanded': String(isOpen) } });
-    fold.addEventListener('click', () => { if (isOpen) this.open.delete(key); else this.open.add(key); this.draw(); });
-    if (space?.custom) this.twoStep(head, '화면 빼기', () => {
-      this.settings.views = this.settings.views.filter((v) => v.id !== space.id);
-      this.settings.rules = this.settings.rules.filter((r) => r.space !== space.id);
+    if (this.space === 'any' && keys.some((h) => h.base && !h.on)) this.rowIcon(control, 'setting-restore-hotkey-button', 'rotate-ccw', '기본값으로 되돌리기', () => {
+      for (const h of keys) delete this.settings.base[h.base];
+      this.commit();
     });
-    else if (space && this.itemsIn(space.id).some((x) => x.rule || x.change)) this.twoStep(head, '되돌리기', () => {
-      for (const x of this.itemsIn(space.id)) if (x.base) delete this.settings.base[x.base.id];
-      this.settings.rules = this.settings.rules.filter((r) => r.space !== space.id);
-    });
-    return isOpen;
+    const add = this.rowIcon(control, 'setting-add-hotkey-button', 'plus-circle', `${this.spaceName(this.space)}에 단축키 추가`, () => this.askKey(chips, add, (key) => this.addRule(id, key)));
   }
 
-  /** 추가한 키가 한꺼번에 지워지므로 한 번 더 누르게 한다. */
-  twoStep(parent, text, run) {
-    const b = parent.createEl('button', { text });
-    let armed = false;
-    b.addEventListener('click', () => {
-      if (armed) { run(); this.commit(); return; }
-      armed = true; b.setText(`${text}: 한 번 더 누르세요`); b.addClass('mod-warning');
-    });
+  rowIcon(parent, cls, icon, label, run) {
+    const el = this.press(parent.createSpan(`clickable-icon ${cls}`), run);
+    setIcon(el, icon);
+    setTooltip(el, label);
+    return el;
   }
 
-  drawItems(space, depth) {
-    const items = this.itemsIn(space);
-    for (const item of items) this.drawItem(item, depth, items);
-    const add = this.treeEl.createEl('button', { text: '＋ 새로 추가', cls: 'ks-add' });
-    add.style.setProperty('--ks-depth', depth);
-    add.addEventListener('click', () => { this.settings.rules.push({ space, command: '', key: null, on: true }); this.commit(); });
+  askKey(chips, button, done) {
+    chips.querySelector('.mod-empty')?.hide();
+    const wait = chips.createSpan({ cls: 'setting-hotkey mod-active ks-wait', text: '키를 누르세요…' });
+    button?.addClass('mod-active');
+    this.listen(done, () => { wait.remove(); button?.removeClass('mod-active'); chips.querySelector('.mod-empty')?.show(); });
   }
 
-  drawItem(item, depth, siblings) {
-    const row = this.treeEl.createDiv('ks-item');
-    row.style.setProperty('--ks-depth', depth);
-    row.toggleClass('is-off', !item.on);
-    const box = row.createEl('input', { type: 'checkbox', attr: { 'aria-label': '켜기' } });
-    box.checked = item.on;
-    box.addEventListener('change', () => { this.change(item, { on: box.checked }); this.commit(); });
-
-    if (item.base) row.createSpan({ cls: 'ks-name', text: this.commandName(item.command) });
-    else {
-      const pick = row.createEl('button', { cls: 'ks-name', text: item.command ? this.commandName(item.command) : '(지정 안 함)' });
-      pick.toggleClass('is-unset', !item.command);
-      pick.addEventListener('click', () => new Picker(this.app, Object.values(this.app.commands.commands), (c) => { item.rule.command = c.id; this.commit(); }).open());
-    }
-    row.createSpan({ cls: 'ks-note', text: this.note(item, siblings) });
-
-    const key = row.createEl('button', { cls: 'ks-key', text: keyText(item.key) || '(키 없음)' });
-    key.toggleClass('is-unset', !item.key);
-    key.addEventListener('click', () => this.listen(key, (k) => this.setKey(item, k)));
-
-    if (item.rule) this.iconButton(row, '✕', '지우기', () => this.settings.rules.remove(item.rule));
-    else if (item.change) this.iconButton(row, '↶', '기본값으로', () => { delete this.settings.base[item.base.id]; });
-    else row.createSpan();
+  drawChip(parent, h, all, editable) {
+    const first = h.on && all.find((x) => x.on && sameKey(x.key, h.key));
+    const waits = first && first.command !== h.command;
+    const chip = parent.createSpan({ cls: 'setting-hotkey', text: keyText(h.key, ' + ') });
+    chip.toggleClass('ks-mine', !!h.rule && editable);
+    chip.toggleClass('ks-inherited', !editable);
+    chip.toggleClass('ks-waits', !!waits);
+    chip.toggleClass('ks-off', !h.on);
+    const notes = [];
+    if (!h.on) notes.push('꺼 둔 단축키입니다.');
+    if (waits) notes.push(`‘${this.commandName(first.command)}’이(가) 먼저입니다.`);
+    if (!editable) notes.push(`${this.spaceName(h.from)}에서 이어받았습니다.`);
+    if (h.rule && isPlain(h.key)) notes.push('글을 쓰는 중에는 작동하지 않습니다.');
+    notes.push('누르면 이 키를 쓰는 곳을 모두 봅니다.');
+    setTooltip(chip, notes.join('\n'));
+    chip.addEventListener('click', (e) => { if (!e.defaultPrevented) this.setKeyFilter(h.key); });
+    if (!editable) return;
+    chip.addEventListener('contextmenu', (e) => { e.preventDefault(); this.chipMenu(h, parent).showAtMouseEvent(e); });
+    if (h.base && !h.on) return;
+    const remove = chip.createSpan('setting-hotkey-icon setting-delete-hotkey');
+    setIcon(remove, 'x');
+    setTooltip(remove, h.rule ? '단축키 지우기' : 'Keyspace에서 이 단축키 끄기');
+    remove.addEventListener('click', (e) => { e.preventDefault(); this.removeKey(h); });
   }
 
-  iconButton(row, text, label, run) {
-    row.createEl('button', { cls: 'ks-icon', text, attr: { 'aria-label': label } }).addEventListener('click', () => { run(); this.commit(); });
+  chipMenu(h, chips) {
+    const menu = new Menu();
+    menu.addItem((i) => i.setTitle('키 바꾸기').setIcon('keyboard').onClick(() => this.askKey(chips, null, (key) => this.changeKey(h, key))));
+    menu.addItem((i) => i.setTitle(h.on ? '잠시 끄기' : '다시 켜기').setIcon(h.on ? 'toggle-left' : 'toggle-right').onClick(() => { this.turn(h, !h.on); this.commit(); }));
+    if (h.rule) menu.addItem((i) => i.setTitle('지우기').setIcon('trash-2').setWarning(true).onClick(() => this.removeKey(h)));
+    return menu;
   }
 
-  note(item, siblings) {
-    if (item.on && item.key && siblings.some((x) => x !== item && x.on && sameKey(x.key, item.key))) return '같은 키: 위부터 차례로';
-    const mine = item.rule || item.change?.key;
-    if (mine && item.key && isPlain(item.key)) return /delete|trash|remove/.test(item.command) ? '삭제 명령에 글자 키: 실수 주의' : '글을 쓰지 않을 때만';
-    return '';
+  turn(h, on) {
+    if (h.rule) h.rule.on = on;
+    else if (on) delete this.settings.base[h.base];
+    else this.settings.base[h.base] = { on: false };
   }
 
-  change(item, patch) {
-    if (item.rule) { Object.assign(item.rule, patch); return; }
-    const next = { ...this.settings.base[item.base.id], ...patch };
-    if (next.on) delete next.on;
-    if (next.key && sameKey(next.key, item.base.key)) delete next.key;
-    if (Object.keys(next).length) this.settings.base[item.base.id] = next; else delete this.settings.base[item.base.id];
-  }
-
-  setKey(item, key) {
-    if (item.rule && TYPING_SPACES.includes(item.rule.space) && isPlain(key)) {
-      new Notice('글을 쓰는 공간에는 Ctrl이나 Alt를 섞은 키와 F1~F12만 넣을 수 있습니다.');
-      return;
-    }
-    this.change(item, { key });
+  removeKey(h) {
+    if (h.rule) this.settings.rules.remove(h.rule); else this.turn(h, false);
     this.commit();
   }
 
-  addView() {
-    const known = new Set([...BUILTIN_VIEWS, ...this.settings.views.map((v) => v.id)]), open = new Map();
-    this.app.workspace.iterateAllLeaves((leaf) => {
-      const type = leaf.view.getViewType();
-      if (!known.has(type)) open.set(type, { id: type, name: leaf.view.getDisplayText() });
-    });
-    if (!open.size) { new Notice('추가할 화면이 없습니다. 원하는 화면을 먼저 열어 두세요.'); return; }
-    new Picker(this.app, [...open.values()], (v) => { this.settings.views.push(v); this.open.add(v.id); this.commit(); }).open();
+  /** 옵시디언 단축키는 고칠 수 없으므로 끄고 새 키를 ‘어디서나’에 넣는다. */
+  changeKey(h, key) {
+    if (h.base) { if (this.addRule(h.command, key)) { this.turn(h, false); this.commit(); } return; }
+    if (this.isAllowed(h.rule.space, key)) { h.rule.key = key; this.commit(); }
+  }
+
+  isAllowed(space, key) {
+    if (!TYPING_SPACES.includes(space) || !isPlain(key)) return true;
+    new Notice('글을 쓰는 공간에는 Ctrl이나 Alt를 섞은 키와 F1~F12만 넣을 수 있습니다.');
+    return false;
+  }
+
+  addRule(command, key) {
+    if (!this.isAllowed(this.space, key)) return false;
+    const same = this.settings.rules.find((r) => r.space === this.space && r.command === command && sameKey(r.key, key));
+    if (same) same.on = true; else this.settings.rules.push({ space: this.space, command, key, on: true });
+    if (isPlain(key) && /delete|trash|remove/.test(command)) new Notice(`‘${this.commandName(command)}’에 글자 키를 지정했습니다. 글을 쓰지 않을 때 누르면 바로 실행되니 주의하세요.`, 8000);
+    this.commit();
+    return true;
+  }
+
+  /** 한 키가 공간마다 하는 일 */
+  drawByKey() {
+    const spaces = this.plugin.allSpaces(), depth = (s) => (s.id === 'any' ? 2 : s.parent ? 0 : 1);
+    const search = this.query.trim() ? prepareFuzzySearch(this.query.trim()) : null;
+    const shown = (h) => sameKey(h.key, this.keyFilter) && (!search || search(this.commandName(h.command)));
+    const section = (title, list) => {
+      if (!list.length) return;
+      this.listEl.createDiv({ cls: 'ks-section', text: title });
+      for (const h of list) this.drawChip(new Setting(this.listEl).setName(this.commandName(h.command)).controlEl.createDiv('setting-command-hotkeys'), h, list, true);
+    };
+    for (const s of [...spaces].sort((a, b) => depth(a) - depth(b))) {
+      section((s.parent ? `${this.spaceName(s.parent)} › ` : '') + s.name, this.hotkeysIn(s.id).filter((h) => h.rule && h.from === s.id && shown(h)));
+    }
+    section(this.spaceName('obsidian'), this.hotkeysIn('any').filter((h) => h.base && shown(h)));
   }
 }

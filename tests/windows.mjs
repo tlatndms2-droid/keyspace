@@ -1,6 +1,6 @@
 // node tests/windows.mjs : 샌드박스 보관함에서 설정 창, 선택 창, 새 창, 한글 조합을 시험한다.
 // 옵시디언이 창을 새로 띄우므로 잠깐 화면이 바뀔 수 있다.
-process.env.KS_TEST = '.test-sandbox'; process.env.KS_PORT = '9393';
+process.env.KS_TEST ||= '.test-windows'; process.env.KS_PORT ||= '9394';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 const { S, connect, sleep, start, stop } = await import('./lib.mjs');
 const { unpackSandbox } = await import('./sandbox.mjs');
@@ -23,10 +23,10 @@ const press = async (at, find) => {
   for (const type of ['mousePressed', 'mouseReleased']) await at.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
   await sleep(120);
 };
-const button = (text, last) => `[...document.querySelectorAll('.keyspace button')].filter(b=>b.textContent.includes('${text}')).at(${last ? -1 : 0})`;
 const rules = () => c.run('P().settings.rules');
 const pages = async () => (await (await fetch(`http://127.0.0.1:${process.env.KS_PORT}/json`)).json()).filter((t) => t.type === 'page');
 
+setTimeout(() => { console.log('실패 75초 안에 끝나지 않음'); stop(); process.exit(2); }, 75000).unref();
 try {
   await start(); c = await connect(); const mainId = (await pages())[0].id;
   await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -38,6 +38,10 @@ try {
     window.l1=app.workspace.getLeaf(false);await l1.openFile(app.vault.getAbstractFileByPath('Start here.md'),{state:{mode:'source'}});
     window.mark=app.workspace.getLeavesOfType('bookmarks')[0]||app.workspace.getLeftLeaf(false);await mark.setViewState({type:'bookmarks'});
     await app.plugins.loadManifests();await app.plugins.enablePluginAndSave('keyspace');await sleep(300);document.querySelectorAll('.modal-close-button').forEach(b=>b.click())})()`);
+  // 처음 여는 보관함에는 신뢰 확인 창이 뜨고, 떠 있으면 본 창의 키가 막힌다. 이 시험이 만든 보관함이므로 신뢰한다.
+  for (let i = 0; i < 15; i++) { await c.run(`(document.querySelector('.mod-trust-folder .modal-button-container button:last-child')||[...document.querySelectorAll('.mod-trust-folder button')].at(-1))?.click();document.querySelectorAll('.modal-close-button').forEach(b=>b.click())`); await sleep(100); }
+  await until(() => c.run(`!document.querySelector('.modal')`), '안내 창 닫힘');
+  await c.run('app.setting.close()'); await until(async () => (await pages()).length === 1, '신뢰하면 저절로 열리는 설정 창 닫힘');
   ok('샌드박스에서 켜진다', await c.run('P()?.attached'), true);
 
   // 실제 설정 창
@@ -45,23 +49,24 @@ try {
   const other = await until(async () => (await pages()).find((t) => t.id !== mainId), '설정 창');
   w = await connect((t) => t.id === other.id); await w.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await press(w, `[...document.querySelectorAll('.vertical-tab-nav-item')].find(x=>x.textContent.trim()==='Keyspace')`);
-  ok('설정 창에서 메뉴를 누르면 열린다', await w.run(`!!document.querySelector('.keyspace .ks-tree')`), true);
-  await w.shot(`${S}/settings.png`);
-  await press(w, button('새로 추가')); await press(w, button('(지정 안 함)'));
-  const pickerIn = await until(async () => (await w.run(`!!document.querySelector('.prompt')`)) ? 'settings' : (await c.run(`!!document.querySelector('.prompt')`)) ? 'main' : '', '명령 고르기 창');
-  ok('명령 고르기가 설정 창 안에 뜬다', pickerIn, 'settings');
-  const at = pickerIn === 'main' ? c : w;
-  await at.send('Input.insertText', { text: '시험 canvas' }); await sleep(250); await at.shot(`${S}/picker.png`); await at.key('Enter', 0, { vk: 13, text: '\r' }); await sleep(200);
-  ok('명령을 고르면 들어간다', (await rules())[0]?.command, 't:canvas');
-  await press(w, button('(키 없음)')); await w.key('j', CA); await sleep(100);
-  ok('설정 창에서 키를 받는다', (await rules())[0]?.key, { mods: 'Alt,Ctrl', key: 'J' });
-  await press(w, button('(키 없음)') + `||${button('Ctrl+Alt+J')}`); await w.key('Escape', 0, { vk: 27 }); await sleep(100);
-  ok('Esc는 키 받기만 취소한다', [(await rules())[0]?.key.key, await w.run(`!!document.querySelector('.keyspace .is-on')&&[...document.querySelectorAll('.keyspace button')].some(b=>b.textContent==='키를 누르세요…')`), (await pages()).length], ['J', false, 2]);
-  await press(w, button('다른 화면 추가')); await until(() => w.run(`!!document.querySelector('.prompt')`), '화면 고르기 창'); await w.shot(`${S}/views.png`); await w.send('Input.insertText', { text: await c.run('mark.view.getDisplayText()') }); await sleep(200); await w.key('Enter', 0, { vk: 13, text: '\r' }); await sleep(200);
-  ok('다른 화면을 추가한다', await c.run('P().settings.views.map(v=>v.id)'), ['bookmarks']);
+  const find = (sel, text = '') => `[...document.querySelectorAll('${sel}')].find(e=>e.textContent.includes('${text}'))`;
+  const inRow = (name, sel) => `[...document.querySelectorAll('.keyspace .mod-hotkeys .setting-item')].find(r=>r.querySelector('.setting-item-name').textContent==='${name}')?.querySelector('${sel}')`;
+  ok('설정 창에서 메뉴를 누르면 열린다', await w.run(`document.querySelectorAll('.keyspace .ks-tab').length`), 5); await w.shot(`${S}/settings.png`);
+  await press(w, find('.keyspace .ks-tab', '캔버스')); await press(w, `document.querySelector('.keyspace .search-input-container input')`); await w.send('Input.insertText', { text: '시험' }); await sleep(150);
+  await press(w, inRow('시험 canvas', '.setting-add-hotkey-button')); await w.shot(`${S}/wait.png`); await w.key('j', CA); await sleep(100);
+  ok('⊕를 누르고 키를 넣는다', (await rules())[0], { space: 'canvas', command: 't:canvas', key: { mods: 'Alt,Ctrl', key: 'J' }, on: true });
+  await press(w, inRow('시험 mark', '.setting-add-hotkey-button')); await w.key('Escape', 0, { vk: 27 }); await sleep(100);
+  ok('Esc는 키 받기만 취소한다', [(await rules()).length, await w.run(`!!document.querySelector('.ks-wait')`), (await pages()).length], [1, false, 2]);
+  const chip = async (type) => { const [x, y] = await w.run(`(()=>{const r=${inRow('시험 canvas', '.setting-hotkey')}.getBoundingClientRect();return[r.left+12,r.top+r.height/2]})()`); for (const t of ['mousePressed', 'mouseReleased']) await w.send('Input.dispatchMouseEvent', { type: t, x, y, button: type, clickCount: 1 }); await sleep(200); };
+  await chip('right'); await w.shot(`${S}/menu.png`); await press(w, find('.menu-item', '잠시 끄기')); ok('오른쪽 클릭으로 잠시 끄기', (await rules())[0].on, false);
+  await chip('right'); await press(w, find('.menu-item', '다시 켜기')); await chip('right'); await press(w, find('.menu-item', '키 바꾸기')); await w.key('m', CA); await sleep(80);
+  ok('오른쪽 클릭으로 키 바꾸기', [(await rules())[0].on, (await rules())[0].key.key], [true, 'M']);
+  await chip('left'); ok('키를 누르면 그 키를 쓰는 곳이 나온다', await w.run(`[...document.querySelectorAll('.ks-section')].map(x=>x.textContent)`), ['캔버스']); await w.shot(`${S}/bykey.png`); await press(w, `document.querySelector('.hotkey-filter-clear')`);
+  await press(w, `document.querySelector('.keyspace .ks-tabs > .clickable-icon')`); await w.shot(`${S}/views.png`); await press(w, find('.menu-item', await c.run('mark.view.getDisplayText()')));
+  ok('다른 화면을 추가한다', [await c.run('P().settings.views.map(v=>v.id)'), await w.run(`document.querySelector('.ks-tab.is-active').textContent`)], [['bookmarks'], await c.run('mark.view.getDisplayText()')]);
   await w.shot(`${S}/added.png`);
-  await press(w, button('화면 빼기')); ok('한 번 누르면 아직 남는다', await c.run('P().settings.views.length'), 1);
-  await press(w, button('화면 빼기')); ok('두 번 누르면 빠진다', await c.run('P().settings.views.length'), 0);
+  await press(w, `document.querySelector('.ks-line .clickable-icon')`); await w.shot(`${S}/confirm.png`); await press(w, find('.modal button', '취소')); ok('취소하면 화면이 남는다', await c.run('P().settings.views.length'), 1); await sleep(200);
+  await press(w, `document.querySelector('.ks-line .clickable-icon')`); await press(w, find('.modal button', '빼기')); ok('확인하면 화면이 빠진다', await c.run('P().settings.views.length'), 0);
   w.close(); w = null; await c.run('app.setting.close()'); await until(async () => (await pages()).length === 1, '설정 창 닫힘');
 
   // 새 창
