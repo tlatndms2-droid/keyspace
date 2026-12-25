@@ -16,4 +16,4 @@
 .keyspace .ks-note { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 .keyspace .is-unset { color: var(--text-error); }
 .keyspace .ks-icon { padding: 0; }
-.keyspace .ks-add { margin: 6px 0 10px calc(var(--ks-depth, 0) * 20px); }
+.keyspace .ks-add { display: flex; width: fit-content; margin: 6px 0 10px calc(var(--ks-depth, 0) * 20px); }

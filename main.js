@@ -34,6 +34,13 @@ function innerFocus(doc) {
   return el;
 }
 
+/** 키를 누른 창의 문서. 활성 창 기록은 창을 막 옮겼을 때 늦을 수 있어 키 신호를 먼저 본다. */
+function eventDocument(e) {
+  let win = e.view;
+  while (win && win.parent !== win) win = win.parent;
+  return win?.document || activeDocument;
+}
+
 class SpaceFinder {
   constructor(plugin) {
     this.plugin = plugin;
@@ -56,8 +63,8 @@ class SpaceFinder {
   }
 
   /** { leaf, typing, chain }. chain은 좁은 공간부터 넓은 공간 순서다. */
-  now() {
-    const doc = activeDocument, active = this.plugin.app.workspace.activeLeaf;
+  now(doc = activeDocument) {
+    const active = this.plugin.app.workspace.activeLeaf;
     const typing = !!innerFocus(doc)?.closest(TYPING);
     let leaf = active;
     if (typing) leaf = this.leafAt(doc.activeElement) || active;
@@ -124,7 +131,7 @@ class KeyRouter {
     if (e.isComposing || e.keyCode === 229) return null; // 한글 조합 중
     const rules = this.plugin.settings.rules.filter((r) => r.on && r.command && matches(r.key, ctx));
     if (!rules.length) return null;
-    const { leaf, typing, chain } = this.plugin.spaces.now();
+    const { leaf, typing, chain } = this.plugin.spaces.now(eventDocument(e));
     for (const space of chain) {
       for (const rule of rules) {
         if (rule.space !== space || (typing && isPlain(rule.key))) continue;
@@ -155,7 +162,7 @@ class KeyRouter {
     const touched = all.some((h) => base[h.id] && (matches(h.key, ctx) || matches(base[h.id].key, ctx)));
     if (!touched && !(skipUnavailable && all.filter((h) => matches(h.key, ctx)).length > 1)) return null;
 
-    const typing = !!innerFocus(activeDocument)?.closest(TYPING);
+    const typing = !!innerFocus(eventDocument(e))?.closest(TYPING);
     let found = false;
     for (const h of all) {
       const change = base[h.id];
